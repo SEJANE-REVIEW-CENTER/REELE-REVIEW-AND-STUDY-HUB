@@ -1,3 +1,7 @@
+
+
+
+
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 // Preserved Supabase & CEO Configuration
@@ -32,7 +36,8 @@ let currentView = 'dashboard';
 let activeSubjectFilter = 'all';
 let activeSubtopicFilter = 'All';
 let activePortal = localStorage.getItem('sejane-active-portal') || 'electrical';
-const PORTAL_SUBJECTS = { electrical: ['Math', 'ESAS', 'EE'], civil: ['MSTC', 'HGE', 'PSAD'] };
+const PORTAL_SUBJECTS = { electrical: ['Math', 'ESAS', 'EE'] };
+let pendingFriendRequests = [];
 
 // Real-time online presence tracking (only active when online right now)
 let onlineUserIds = new Set();
@@ -413,12 +418,30 @@ window.navigateToView = navigateToView;
 
 window.addEventListener('popstate', e => {
   if (!user) return;
+
+  // Bulk Import is a temporary editor state. If the browser/tab lifecycle
+  // causes a history transition while it is open, immediately restore it
+  // instead of dropping the user back to the Question Banks list.
+  if (activeBulkImportBankId) {
+    const bankId = activeBulkImportBankId;
+    setTimeout(() => {
+      if (banks.some(b => b.id === bankId)) {
+        window.bulkImportModal(bankId, true);
+        if (window.location.hash !== '#banks?bulk=1') {
+          window.history.pushState({ view: 'banks', bulkImport: true, bankId }, '', '#banks?bulk=1');
+        }
+        bulkImportHistoryPushed = true;
+      }
+    }, 0);
+    return;
+  }
+
   // Do not let browser Back unexpectedly close an active MCQ session.
   if (isPracticing) {
     window.history.pushState({ view: currentView, practice: true }, '', window.location.href);
     return;
   }
-  const view = e.state?.view || window.location.hash.replace('#', '') || 'dashboard';
+  const view = e.state?.view || window.location.hash.replace('#', '').split('?')[0] || 'dashboard';
   navigateToView(view, false);
 });
 
@@ -453,7 +476,7 @@ function renderMenuHub() {
     { view: 'study', ico: '◷', title: 'Study Tools & Calendar', desc: 'Pomodoro timer, schedule & personal calendar' },
     { view: 'journal', ico: '▤', title: 'Study Journal & Notes', desc: 'Organize personal notes by title and topic' },
     { view: 'announcements', ico: '✉', title: 'Announcements', desc: 'Official updates from the review center' },
-    { view: 'resources', ico: '⇩', title: 'Study Resources', desc: 'Browse and share organized review materials' },
+    { view: 'resources', ico: '🎓', title: 'Lectures, Videos & Resources', desc: 'Upload lectures, videos, PDFs and review materials for students' },
     { view: 'settings', ico: '⚙', title: 'Theme & Settings', desc: 'Appearance skins & board exam target date' }
   ];
 
@@ -632,10 +655,39 @@ async function startApp(u) {
   if (unreadPollTimer) clearInterval(unreadPollTimer);
   unreadPollTimer = setInterval(checkUnreadMessages, 5000);
 
-  const hashView = window.location.hash.replace('#', '');
-  if (hashView) currentView = hashView;
-  if (isPracticing) renderQuiz();
-  else render();
+  // IMPORTANT: the hash can contain a temporary Bulk Import state such as
+  // #banks?bulk=1. Never use the raw query string as currentView because
+  // render() only accepts the actual view name ("banks").
+  const rawHash = window.location.hash.replace(/^#/, '');
+  const hashView = rawHash.split('?')[0];
+  if (hashView && Object.prototype.hasOwnProperty.call({
+    menu:1, admin:1, dashboard:1, banks:1, friends:1, chat:1,
+    profile:1, study:1, resources:1, community:1, games:1, wall:1,
+    settings:1, journal:1, announcements:1
+  }, hashView)) {
+    currentView = hashView;
+  }
+
+  // Restore the exact Bulk Import editor after a tab/page lifecycle refresh.
+  // This is what makes Alt+Tab safe even if the local dev server/browser
+  // silently recreates the document while the tab is away.
+  let restoredBulkBankId = null;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(`sejane-bulk-open-${user?.id || 'guest'}`) || 'null');
+    if (saved?.bankId && banks.some(b => b.id === saved.bankId)) {
+      restoredBulkBankId = saved.bankId;
+      activeBulkImportBankId = saved.bankId;
+    }
+  } catch (_) {}
+
+  if (isPracticing) {
+    renderQuiz();
+  } else if (restoredBulkBankId && (currentView === 'banks' || rawHash.startsWith('banks?bulk=1'))) {
+    render();
+    window.bulkImportModal(restoredBulkBankId, true);
+  } else {
+    render();
+  }
   restorePageDraft();
 }
 
@@ -747,6 +799,7 @@ async function loadFriends() {
       { id: 'fr-4', sender_id: user.id, receiver_id: 'peer-03', status: 'accepted' }
     ];
     allPeople = SEED_PEOPLE;
+    pendingFriendRequests = [];
     return;
   }
 
@@ -757,6 +810,8 @@ async function loadFriends() {
       .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
       .eq('status', 'accepted');
     friends = data || [];
+    const { data: pending } = await supabase.from('friend_requests').select('id,sender_id,receiver_id,status').or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`).eq('status','pending');
+    pendingFriendRequests = pending || [];
 
     const { data: profs } = await supabase
       .from('reviewee_directory')
@@ -879,7 +934,7 @@ function render() {
     chat: 'Messages (Messenger)',
     profile: 'My student profile',
     study: 'Study tools & calendar',
-    resources: 'Formulas & resources',
+    resources: 'Lectures, videos & resources',
     community: 'Community Chat',
     games: 'Multiplayer Games Arena',
     wall: 'Community Wall',
@@ -930,7 +985,7 @@ function renderDashboard() {
 
   const quickStartText = ceo
     ? `As CEO (<b>${esc(CEO_EMAIL)}</b>), you can create <b>Public</b> question banks organized by subject and topic (Algebra, Trigonometry, Geometry, etc.) for all reviewees.`
-    : `Practice official <b>Public</b> question banks from the CEO, or create your own <b>Private/Individual</b> question bank for personal review.`;
+    : `Practice any <b>Public</b> question bank from the CEO or fellow reviewees, and publish your own bank for the community to practice.`;
 
   const portalSubjects = PORTAL_SUBJECTS[activePortal] || PORTAL_SUBJECTS.electrical;
   const portalSubjectCards = portalSubjects.map(subject => {
@@ -945,7 +1000,7 @@ function renderDashboard() {
     return `<div class="card span-4 subject-card"><div class="subject-card-head">${subjectLogoSVG(subject, 'subject-logo-lg')}<div><h3>${details[0]}</h3><div class="subject-card-sub">${details[1]}</div></div></div><p style="margin:10px 0 14px;color:#94a3b8;font-size:13px">${details[2]}</p><button type="button" class="primary" onclick="window.subjectBanks('${subject}')">${subjectLogoSVG(subject, 'subject-logo-sm')}<span>Explore ${subject} Topics</span></button></div>`;
   }).join('');
 
-  content.innerHTML = `<div class="card" style="margin-bottom:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h2>SEJANE REELE AND CELE REVIEW AND STUDY HUB</h2><p class="muted">Choose your engineering review portal. Student accounts, community and study tools are shared.</p></div><label style="min-width:240px">Engineering Portal<select id="portalSelector"><option value="electrical" ${activePortal === 'electrical' ? 'selected' : ''}>Electrical Engineering</option><option value="civil" ${activePortal === 'civil' ? 'selected' : ''}>Civil Engineering</option></select></label></div></div><div class="content-grid">
+  content.innerHTML = `<div class="card" style="margin-bottom:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h2>SEJANE REELE REVIEW AND STUDY HUB</h2><p class="muted">Electrical Engineering review, practice, collaboration and study tools in one workspace.</p></div></div><div class="content-grid">
     <div class="card span-4">
       <span class="muted">CEO &amp; PUBLIC BANKS</span>
       <div class="mono" style="font-size:28px;font-weight:800;margin:6px 0;color:#00f0ff">${publicBanks.length}</div>
@@ -954,7 +1009,7 @@ function renderDashboard() {
     <div class="card span-4">
       <span class="muted">QUESTIONS AVAILABLE</span>
       <div class="mono" style="font-size:28px;font-weight:800;margin:6px 0;color:#f59e0b">${portalBanks.reduce((sum, bank) => sum + (bank.questions?.length || 0), 0)}</div>
-      <span class="muted">Question banks in ${activePortal === 'civil' ? 'Civil Engineering' : 'Electrical Engineering'} portal</span>
+      <span class="muted">Question banks in Electrical Engineering</span>
     </div>
     <div class="card span-4">
       <span class="muted">FRIENDS &amp; TEAMMATES</span>
@@ -982,14 +1037,6 @@ function renderDashboard() {
       <button type="button" class="primary full" style="background:linear-gradient(135deg,#d97706,#f59e0b);color:#090d16;box-shadow:0 0 18px rgba(245,158,11,0.3)" onclick="window.navigateToView('community')">⚔ Enter Game Challenge Arena</button>
     </div>
   </div>`;
-  const portalSelector = $('portalSelector');
-  if (portalSelector) portalSelector.onchange = () => {
-    activePortal = portalSelector.value === 'civil' ? 'civil' : 'electrical';
-    localStorage.setItem('sejane-active-portal', activePortal);
-    activeSubjectFilter = 'all';
-    activeSubtopicFilter = 'All';
-    renderDashboard();
-  };
   renderFeatureDashboardExtras();
 }
 
@@ -1028,7 +1075,7 @@ function bankListHTML(list) {
         ${isOwner ? `
           <button type="button" class="primary" style="padding:7px 12px;font-size:12px;background:linear-gradient(135deg,#059669,#10b981);color:#04110b;box-shadow:none" onclick="window.addQuestion('${b.id}')">+ Add MCQ</button>
           <button type="button" class="primary" style="padding:7px 12px;font-size:12px;background:linear-gradient(135deg,#d97706,#f59e0b);color:#090d16;box-shadow:none" onclick="window.bulkImportModal('${b.id}')">⚡ Bulk Import</button>
-          <button type="button" class="primary" style="padding:7px 10px;font-size:12px;background:rgba(56,189,248,0.18);color:#38bdf8;box-shadow:none" onclick="window.manageBankQuestions('${b.id}')">Manage Qs</button>
+          <button type="button" class="primary manage-mcq-btn" style="padding:7px 10px;font-size:12px;background:linear-gradient(135deg,#0369a1,#06b6d4);color:#ffffff;border:1px solid rgba(103,232,249,0.75);box-shadow:0 0 16px rgba(6,182,212,0.32);font-weight:800;text-shadow:0 1px 2px rgba(0,0,0,0.35)" onclick="window.manageBankQuestions('${b.id}')">Manage MCQs</button>
           <button type="button" class="primary" style="padding:7px 10px;font-size:12px;background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" onclick="window.editBank('${b.id}')">Edit</button>
           <button type="button" class="chat-delete-btn" style="padding:7px 10px;font-size:12px;font-weight:700" onclick="window.deleteBank('${b.id}')">🗑 Delete</button>
         ` : ''}
@@ -1170,9 +1217,9 @@ function bankModal(bank = null) {
   const ceo = isCeoAccount(user?.email, profile?.role);
   const defaultSubject = bank?.subject || (activeSubjectFilter !== 'all' ? activeSubjectFilter : (PORTAL_SUBJECTS[activePortal] || PORTAL_SUBJECTS.electrical)[0]);
   const defaultSubtopic = bank?.subtopic || (SUBJECT_SUBTOPICS[defaultSubject]?.[0] || '');
-  const defaultPublic = ceo ? (bank ? Boolean(bank.is_public) : true) : false;
+  const defaultPublic = bank ? Boolean(bank.is_public) : true;
   const allPresetTopics = [...new Set(Object.values(SUBJECT_SUBTOPICS).flat())];
-  const availableSubjects = [...new Set([...PORTAL_SUBJECTS.electrical, ...PORTAL_SUBJECTS.civil, 'Pre-Board', 'Mock Exam'])];
+  const availableSubjects = [...new Set([...PORTAL_SUBJECTS.electrical, 'Pre-Board', 'Mock Exam'])];
 
   content.innerHTML = `<div class="card" style="max-width:640px;margin:0 auto">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
@@ -1197,16 +1244,13 @@ function bankModal(bank = null) {
           </datalist>
         </label>
       </div>
-      ${ceo ? `
-        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-top:6px">
-          <input type="checkbox" id="bankPublic" style="width:auto;margin:0" ${defaultPublic ? 'checked' : ''}>
-          <span>Publish to <b>Public Question Bank</b> (Visible to all reviewees &amp; Challenge Arena)</span>
-        </label>
-      ` : `
-        <div style="padding:10px 12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);font-size:12px;color:#cbd5e1;margin-top:6px">
-          🔒 <b>Personal Account Bank:</b> Saved privately to your individual account for personal practice.
-        </div>
-      `}
+      <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-top:6px">
+        <input type="checkbox" id="bankPublic" style="width:auto;margin:0" ${defaultPublic ? 'checked' : ''}>
+        <span>Publish to <b>Public Question Bank</b> (Visible to all reviewees &amp; Challenge Arena)</span>
+      </label>
+      <div style="padding:10px 12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);font-size:12px;color:#cbd5e1;margin-top:6px">
+        🌐 <b>Public sharing:</b> Reviewees may publish their own banks so other students can practice them.
+      </div>
       <div style="display:flex;gap:10px;margin-top:16px">
         <button type="submit" class="primary">${bank ? 'Save Changes' : 'Create Bank'}</button>
         <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" onclick="window.backBanks()">Back</button>
@@ -1219,7 +1263,7 @@ function bankModal(bank = null) {
     const title = $('bankTitle').value.trim();
     const subject = $('bankSubject').value.trim() || 'General';
     const subtopic = $('bankSubtopic').value.trim() || 'General';
-    const is_public = ceo ? Boolean($('bankPublic')?.checked) : false;
+    const is_public = Boolean($('bankPublic')?.checked);
     if (!title) return;
 
     if (isDemoSession || !supabase) {
@@ -1276,11 +1320,6 @@ window.addQuestion = id => questionModal(banks.find(b => b.id === id));
 function questionModal(bank) {
   if (!bank) return;
   const ceo = isCeoAccount(user?.email, profile?.role);
-  if (bank.is_public && !ceo) {
-    toast('Only the CEO can add questions to the public question bank.');
-    return;
-  }
-
   content.innerHTML = `<div class="card" style="max-width:720px;margin:0 auto">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px">
       <div style="display:flex;align-items:center;gap:10px">
@@ -1351,15 +1390,36 @@ function questionModal(bank) {
   };
 }
 
-window.bulkImportModal = id => {
+let activeBulkImportBankId = null;
+let bulkImportHistoryPushed = false;
+
+function saveBulkImportState() {
+  try {
+    const bulk = $('bulkText');
+    sessionStorage.setItem(`sejane-bulk-open-${user?.id || 'guest'}`, JSON.stringify({
+      bankId: activeBulkImportBankId,
+      text: bulk?.value || '',
+      savedAt: Date.now()
+    }));
+  } catch (_) {}
+}
+
+function clearBulkImportState() {
+  activeBulkImportBankId = null;
+  bulkImportHistoryPushed = false;
+  try { sessionStorage.removeItem(`sejane-bulk-open-${user?.id || 'guest'}`); } catch (_) {}
+}
+
+window.bulkImportModal = (id, restoring = false) => {
   const bank = banks.find(b => b.id === id);
   if (!bank) return;
-  const ceo = isCeoAccount(user?.email, profile?.role);
-  if (bank.is_public && !ceo) {
-    toast('Only the CEO can add questions to the public question bank.');
-    return;
+  activeBulkImportBankId = id;
+  if (!restoring && window.location.hash === '#banks' && !bulkImportHistoryPushed) {
+    window.history.pushState({ view: 'banks', bulkImport: true, bankId: id }, '', '#banks?bulk=1');
+    bulkImportHistoryPushed = true;
   }
-
+  if (!bank) return;
+  const ceo = isCeoAccount(user?.email, profile?.role);
   content.innerHTML = `<div class="card" style="max-width:820px;margin:0 auto">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
       <div style="display:flex;align-items:center;gap:10px">
@@ -1375,6 +1435,14 @@ window.bulkImportModal = id => {
     <textarea id="bulkText" rows="10" placeholder="What is the unit of inductance? | Farad | Henry | Ohm | Tesla | B | Inductance is measured in Henries (H)."></textarea>
     <button type="button" class="primary full" style="margin-top:12px" id="runBulkBtn">Upload All Questions</button>
   </div>`;
+
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(`sejane-bulk-open-${user?.id || 'guest'}`) || 'null');
+    if (saved && saved.bankId === id && saved.text) $('bulkText').value = saved.text;
+  } catch (_) {}
+
+  $('bulkText').addEventListener('input', saveBulkImportState);
+  saveBulkImportState();
 
   $('runBulkBtn').onclick = async () => {
     const lines = $('bulkText').value.split('\n').map(l => l.trim()).filter(Boolean);
@@ -1611,8 +1679,13 @@ window.reviewAll = () => {
 window.backBanks = async () => {
   isPracticing = false;
   clearPracticeSession();
+  clearBulkImportState();
+  // Remove only the temporary Bulk Import history entry, never the real page history.
+  if (window.location.hash === '#banks?bulk=1' && window.history.state?.bulkImport) {
+    window.history.back();
+  }
   await loadBanks();
-  navigateToView('banks');
+  navigateToView('banks', false);
 };
 
 /* ============================================================
@@ -1874,6 +1947,8 @@ async function loadMessages(forceScroll = false) {
   }
 
   box.onclick = async e => {
+    const unsend = e.target.closest('[data-msg-unsend]');
+    if (unsend) { await window.unsendMessage(unsend.dataset.msgUnsend); return; }
     const btn = e.target.closest('.private-message-reaction[data-msg-id]');
     if (!btn) return;
     e.preventDefault();
@@ -1881,6 +1956,21 @@ async function loadMessages(forceScroll = false) {
     await togglePrivateMessageReaction(btn.dataset.msgId, btn.dataset.emoji);
   };
 }
+
+window.unsendMessage = async messageId => {
+  if (!messageId) return;
+  if (!confirm('Unsend this message for everyone in this conversation?')) return;
+  if (isDemoSession || !supabase) {
+    demoMessages = demoMessages.filter(m => m.id !== messageId);
+    await loadMessages(true);
+    toast('Message unsent.');
+    return;
+  }
+  const { error } = await supabase.from('messages').delete().eq('id', messageId).eq('sender_id', user.id);
+  if (error) return toast(`Could not unsend message: ${error.message}`);
+  await loadMessages(true);
+  toast('Message unsent.');
+};
 
 async function togglePrivateMessageReaction(messageId, emoji) {
   if (isDemoSession || !supabase) {
@@ -1928,6 +2018,7 @@ function renderMessengerBubble(m, p, reactions = []) {
         ${attachment}
       </div>
       <div class="message-reactions" style="margin-top:4px">${reactionBar}</div>
+      ${mine ? `<button type="button" class="chat-delete-btn unsend-message-btn" data-msg-unsend="${esc(m.id)}">Unsend</button>` : ''}
       <div style="font-size:10px;color:#64748b;margin-top:3px;text-align:${mine ? 'right' : 'left'}">
         ${new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
       </div>
@@ -1941,6 +2032,7 @@ function renderMessengerBubble(m, p, reactions = []) {
 let demoWallPosts = [];
 let demoWallComments = [];
 let demoWallReactions = [];
+let wallReplyTarget = null;
 
 async function renderCommunityWall() {
   content.innerHTML = `<div class="feature-page">
@@ -2010,8 +2102,8 @@ async function loadCommunityWall() {
       <p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0">${esc(post.body)}</p>
       <div class="message-reactions" style="margin-bottom:12px">${reactionButtons}</div>
       <div style="border-top:1px solid var(--border-hv);padding-top:10px">
-        ${postComments.map(c => `<div style="display:flex;gap:8px;margin:8px 0;align-items:flex-start">${avatarHTML(c.profiles,28)}<div style="background:var(--bg-panel);border-radius:12px;padding:8px 11px;min-width:0"><b>${esc(c.profiles?.display_name || 'Reviewee')}</b><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(c.body)}</div><small class="muted">${new Date(c.created_at).toLocaleString()}</small></div></div>`).join('')}
-        <form data-wall-comment-form="${esc(post.id)}" style="display:flex;gap:8px;margin-top:10px"><input name="comment" maxlength="1000" placeholder="Write a comment…" required style="min-width:0;flex:1"><button class="secondary" type="submit">Comment</button></form>
+        ${postComments.map(c => `<div style="display:flex;gap:8px;margin:8px 0;align-items:flex-start"><div>${avatarHTML(c.profiles,28)}</div><div style="background:var(--bg-panel);border-radius:12px;padding:8px 11px;min-width:0;flex:1"><b>${esc(c.profiles?.display_name || 'Reviewee')}</b><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(c.body)}</div><small class="muted">${new Date(c.created_at).toLocaleString()}</small><div style="margin-top:5px"><button type="button" class="secondary wall-reply-btn" data-wall-reply="${esc(c.id)}" data-wall-reply-name="${esc(c.profiles?.display_name || 'Reviewee')}" data-wall-reply-post="${esc(post.id)}">↩ Reply</button></div></div></div>`).join('')}
+        <form data-wall-comment-form="${esc(post.id)}" style="display:flex;gap:8px;margin-top:10px;align-items:center"><input name="comment" maxlength="1000" placeholder="Write a comment…" required style="min-width:0;flex:1"><button class="secondary" type="button" data-wall-clear-reply style="display:none">Cancel reply</button><button class="primary" type="submit">Comment</button></form>
       </div>
     </article>`;
   }).join('') || '<div class="card muted">No posts yet. Be the first to share an update!</div>';
@@ -2019,6 +2111,25 @@ async function loadCommunityWall() {
   feed.onclick = async e => {
     const react = e.target.closest('[data-wall-react]');
     if (react) return toggleWallReaction(react.dataset.wallReact, react.dataset.emoji);
+    const reply = e.target.closest('[data-wall-reply]');
+    if (reply) {
+      wallReplyTarget = { id: reply.dataset.wallReply, postId: reply.dataset.wallReplyPost, name: reply.dataset.wallReplyName };
+      const form = feed.querySelector(`[data-wall-comment-form="${CSS.escape(reply.dataset.wallReplyPost)}"]`);
+      if (form) {
+        const input = form.querySelector('input[name="comment"]');
+        const cancel = form.querySelector('[data-wall-clear-reply]');
+        if (input) { input.placeholder = `Reply to ${reply.dataset.wallReplyName}…`; input.focus(); }
+        if (cancel) cancel.style.display = 'inline-flex';
+      }
+      return;
+    }
+    const clearReply = e.target.closest('[data-wall-clear-reply]');
+    if (clearReply) {
+      wallReplyTarget = null;
+      const form = clearReply.closest('[data-wall-comment-form]');
+      if (form) { form.querySelector('input[name="comment"]').placeholder = 'Write a comment…'; clearReply.style.display = 'none'; }
+      return;
+    }
     const del = e.target.closest('[data-wall-delete]');
     if (del && confirm('Delete this post? Its comments and reactions will also be removed.')) await deleteWallPost(del.dataset.wallDelete);
   };
@@ -2029,11 +2140,14 @@ async function loadCommunityWall() {
     const body = new FormData(form).get('comment')?.toString().trim();
     if (!body) return;
     const postId = form.dataset.wallCommentForm;
-    if (isDemoSession || !supabase) demoWallComments.push({ id: `demo-comment-${Date.now()}`, post_id: postId, author_id: user.id, body, created_at: new Date().toISOString(), profiles: profile });
+    const replyPrefix = wallReplyTarget && wallReplyTarget.postId === postId ? `↩ Reply to ${wallReplyTarget.name}: ` : '';
+    const finalBody = replyPrefix + body;
+    if (isDemoSession || !supabase) demoWallComments.push({ id: `demo-comment-${Date.now()}`, post_id: postId, author_id: user.id, body: finalBody, created_at: new Date().toISOString(), profiles: profile });
     else {
-      const { error } = await supabase.from('wall_comments').insert({ post_id: postId, author_id: user.id, body });
+      const { error } = await supabase.from('wall_comments').insert({ post_id: postId, author_id: user.id, body: finalBody });
       if (error) return toast(`Comment could not be saved: ${error.message}`);
     }
+    wallReplyTarget = null;
     await loadCommunityWall();
   };
 }
@@ -2651,6 +2765,10 @@ function runBotChessMove() {
 /* ============================================================
    GAME-STYLE CHALLENGE ARENA
    ============================================================ */
+function peopleListForChallengeInvites() {
+  return (allPeople.length ? allPeople : SEED_PEOPLE).filter(p => p.id !== user.id);
+}
+
 window.createChallenge = async () => {
   const mode = $('challengeMode').value;
   const bankId = $('challengeBank').value;
@@ -2703,6 +2821,7 @@ window.createChallenge = async () => {
       bank_id: bankId,
       bank_title: bank?.title || 'Challenge Set',
       mode,
+      open_invite: mode === 'open',
       question_count: questionCount,
       team_members: mode === 'team' ? [...selectedTeamMembers] : [],
       status: 'active',
@@ -2711,7 +2830,10 @@ window.createChallenge = async () => {
       opponent_score: 0
     };
     demoChallenges.unshift(newChal);
-    toast(`Launching ${mode === 'team' ? 'Team' : '1v1'} Game Match (${questionCount} Qs · 30s each)!`);
+    if (mode === 'open') {
+      peopleListForChallengeInvites().forEach(p => { if (p.id !== user.id) demoMessages.push({ id:'m-'+Date.now()+'-'+p.id, sender_id:user.id, receiver_id:p.id, body:`🌐 Open Challenge Invite! Join ${profile?.display_name || 'my'} quiz challenge — ${bank?.title || 'Question Bank'}`, created_at:new Date().toISOString() }); });
+    }
+    toast(`Launching ${mode === 'open' ? 'Open Multiplayer' : mode === 'team' ? 'Team' : '1v1'} Game Match (${questionCount} Qs · 30s each)!`);
     startGameArenaMatch(newChal);
     return;
   }
@@ -2725,7 +2847,7 @@ window.createChallenge = async () => {
         opponent_id: mode === '1v1' ? opponentId : null,
         bank_id: bankId,
         mode,
-        status: mode === 'team' ? 'active' : 'pending',
+        status: mode === 'team' || mode === 'open' ? 'active' : 'pending',
         question_ids: questionIds,
         question_count: questionCount,
         time_limit_seconds: 30,
@@ -2749,12 +2871,42 @@ window.createChallenge = async () => {
       return;
     }
 
-    toast(`Challenge sent (${questionCount} questions · 30s each)!`);
+    if (mode === 'open') {
+      const inviteRows = peopleListForChallengeInvites().map(p => ({ sender_id: user.id, receiver_id: p.id, body: `🌐 Open Challenge Invite! ${profile?.display_name || 'A reviewee'} invited you to a multiplayer quiz challenge — ${bank?.title || 'Question Bank'}` }));
+      if (inviteRows.length) await supabase.from('messages').insert(inviteRows);
+    }
+    toast(`${mode === 'open' ? 'Open challenge' : 'Challenge'} sent (${questionCount} questions · 30s each)!`);
     loadChallenges();
+    loadChallengeLeaderboard();
   } catch (err) {
     toast(err.message);
   }
 };
+
+async function loadChallengeLeaderboard() {
+  const el = $('challengeLeaderboard');
+  if (!el) return;
+  let rows = [];
+  if (isDemoSession || !supabase) {
+    const scores = new Map();
+    demoChallenges.forEach(c => {
+      const a = c.challenger_id; const b = c.opponent_id;
+      scores.set(a, (scores.get(a) || 0) + Number(c.challenger_score || 0));
+      if (b) scores.set(b, (scores.get(b) || 0) + Number(c.opponent_score || 0));
+    });
+    rows = [...scores.entries()].map(([id,score]) => ({ id, score, name: (allPeople.find(p=>p.id===id)||SEED_PEOPLE.find(p=>p.id===id)||profile)?.display_name || 'Player' }));
+  } else {
+    const { data } = await supabase.from('challenges').select('challenger_id,opponent_id,challenger_score,opponent_score').limit(200);
+    const scores = new Map();
+    (data || []).forEach(c => { scores.set(c.challenger_id, (scores.get(c.challenger_id)||0)+Number(c.challenger_score||0)); if (c.opponent_id) scores.set(c.opponent_id,(scores.get(c.opponent_id)||0)+Number(c.opponent_score||0)); });
+    const ids = [...scores.keys()];
+    let names = new Map();
+    if (ids.length) { const { data: ps } = await supabase.from('profiles').select('id,display_name').in('id', ids); names = new Map((ps||[]).map(p=>[p.id,p.display_name])); }
+    rows = ids.map(id => ({ id, score:scores.get(id), name:names.get(id)||'Player' }));
+  }
+  rows.sort((a,b)=>b.score-a.score);
+  el.innerHTML = `<div class="card challenge-ladder-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><span class="mono cyan" style="font-size:11px;font-weight:800">🏆 CHALLENGE LADDER</span><h3 style="margin-top:4px">Who is leading?</h3></div><span class="muted">Live cumulative challenge score</span></div>${rows.length ? `<div class="challenge-ladder">${rows.slice(0,10).map((r,i)=>`<div class="challenge-ladder-row"><span class="ladder-rank">${i+1}</span><span class="ladder-name">${esc(r.name)}</span><span class="ladder-score">${r.score} pts</span></div>`).join('')}</div>` : `<div class="empty" style="margin-top:10px">No challenge scores yet. Launch the first challenge!</div>`}</div>`;
+}
 
 async function loadChallenges() {
   const el = $('challengeList');
@@ -2769,13 +2921,13 @@ async function loadChallenges() {
       const oppName = c.mode === 'team' ? 'Team Squad Match' : (c.challenger_id === user.id ? (c.opponent?.display_name || 'Opponent') : (c.profiles?.display_name || 'Challenger'));
       const canAccept = c.opponent_id === user.id && c.status === 'pending';
       const canPlay = c.status === 'accepted' || c.status === 'active';
-      return `<div class="challenge-row"><span><b>${c.mode === 'team' ? '🛡️ TEAM' : '⚔️ 1v1'} · ${esc(oppName)}</b><small>Status: ${esc(c.status)} · ${c.question_count || c.question_ids?.length || 10} Qs · 30s/Q</small></span>${canAccept ? `<button type="button" class="primary" onclick="window.acceptChallenge('${c.id}')">Accept</button>` : ''}${canPlay ? `<button type="button" class="primary" onclick="window.launchDbChallenge('${c.id}')">🎮 Enter Game</button>` : ''}</div>`;
+      return `<div class="challenge-row"><span><b>${c.mode === 'open' ? '🌐 OPEN' : c.mode === 'team' ? '🛡️ TEAM' : '⚔️ 1v1'} · ${esc(oppName)}</b><small>Status: ${esc(c.status)} · ${c.question_count || c.question_ids?.length || 10} Qs · 30s/Q</small></span>${canAccept ? `<button type="button" class="primary" onclick="window.acceptChallenge('${c.id}')">Accept</button>` : ''}${canPlay ? `<button type="button" class="primary" onclick="window.launchDbChallenge('${c.id}')">🎮 Enter Game</button>` : ''}</div>`;
     }).join('');
     const historyHtml = history.map(c => {
       const mine = c.challenger_id === user.id ? Number(c.challenger_score || 0) : Number(c.opponent_score || 0);
       const theirs = c.challenger_id === user.id ? Number(c.opponent_score || 0) : Number(c.challenger_score || 0);
       const result = c.status === 'declined' ? 'Declined' : c.status === 'cancelled' ? 'Cancelled' : c.status !== 'completed' ? 'Waiting for opponent' : c.winner_id ? (c.winner_id === user.id ? 'Victory' : 'Defeat') : (c.challenger_finished && c.opponent_finished ? (mine === theirs ? 'Draw' : mine > theirs ? 'Victory' : 'Defeat') : 'Match ended');
-      return `<div class="challenge-row"><span><b>🏁 ${c.mode === 'team' ? 'TEAM MATCH' : '1v1 DUEL'} · ${esc(result)}</b><small>${mine}–${theirs} points · ${esc(c.status || 'completed')}</small></span>${c.status === 'completed' || ['declined','cancelled'].includes(c.status) ? `<button type="button" class="secondary" onclick="window.deleteChallengeHistory('${c.id}')">Delete</button>` : ''}</div>`;
+      return `<div class="challenge-row"><span><b>🏁 ${c.mode === 'open' ? 'OPEN CHALLENGE' : c.mode === 'team' ? 'TEAM MATCH' : '1v1 DUEL'} · ${esc(result)}</b><small>${mine}–${theirs} points · ${esc(c.status || 'completed')}</small></span>${c.status === 'completed' || ['declined','cancelled'].includes(c.status) ? `<button type="button" class="secondary" onclick="window.deleteChallengeHistory('${c.id}')">Delete</button>` : ''}</div>`;
     }).join('');
     el.innerHTML = `<h3 style="margin:14px 0 8px">Active Matches</h3>${activeHtml || '<p class="muted">No active matches. Completed matches are stored in Battle History.</p>'}<h3 style="margin:20px 0 8px">Battle History</h3>${historyHtml || '<p class="muted">No completed matches yet.</p>'}`;
   };
@@ -2802,6 +2954,7 @@ window.deleteChallengeHistory = async id => {
   }
   toast('Match removed from your Battle History.');
   loadChallenges();
+  loadChallengeLeaderboard();
 };
 
 window.resumeDemoChallenge = id => {
@@ -3150,7 +3303,8 @@ async function loadFriendPanel() {
   const friendSet = new Set(friendIds);
   const requestIds = friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id);
   if (isDemoSession || !supabase) {
-    $('requestsList').innerHTML = '<div class="muted">No pending requests in preview mode.</div>';
+    const incoming = pendingFriendRequests.filter(r => r.receiver_id === user.id);
+    $('requestsList').innerHTML = incoming.length ? incoming.map(r => { const person = SEED_PEOPLE.find(p => p.id === r.sender_id); return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0"><button type="button" class="secondary" onclick="window.viewRevieweeProfile('${r.sender_id}')">${esc(person?.display_name || 'Reviewee')} · View profile</button><button type="button" class="primary" style="padding:6px 12px;font-size:12px" onclick="window.acceptReq('${r.id}')">Accept</button></div>`; }).join('') : '<div class="muted">No pending requests.</div>';
     const people = SEED_PEOPLE.filter(p => p.id !== user.id);
     $('suggestedPeople').innerHTML = people.slice(0, 4).map(p => personDirectoryRow(p, friendSet.has(p.id))).join('') || '<div class="muted">No suggestions yet.</div>';
     $('friendsList').innerHTML = people.filter(p => friendSet.has(p.id)).map(p => personFriendRow(p)).join('') || '<div class="muted">Add fellow reviewees to connect.</div>';
@@ -3194,9 +3348,11 @@ async function loadFriendPanel() {
 
 function personDirectoryRow(p, isFriend) {
   const online = isUserOnline(p.id);
+  const outgoing = pendingFriendRequests.find(r => r.sender_id === user.id && r.receiver_id === p.id && r.status === 'pending');
+  const incoming = pendingFriendRequests.find(r => r.sender_id === p.id && r.receiver_id === user.id && r.status === 'pending');
   return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)">
     <button type="button" class="secondary" style="display:flex;align-items:center;gap:9px;text-align:left;min-width:0" onclick="window.viewRevieweeProfile('${p.id}')">${avatarHTML(p,34)}<span><b>${esc(p.display_name || 'Reviewee')}</b><small style="display:block;color:var(--muted)">${online ? '● Active now' : '○ Offline'} · View profile</small></span></button>
-    ${isFriend ? '<span class="muted">Friends</span>' : `<button type="button" class="primary" style="padding:6px 10px;font-size:12px" onclick="window.sendReq('${p.id}')">Add friend</button>`}
+    ${isFriend ? '<span class="muted">Friends</span>' : outgoing ? `<button type="button" class="secondary" style="padding:6px 10px;font-size:12px" onclick="window.unsendReq('${outgoing.id}')">Friend Request Sent · Unsend</button>` : incoming ? `<button type="button" class="primary" style="padding:6px 10px;font-size:12px" onclick="window.acceptReq('${incoming.id}')">Accept Request</button>` : `<button type="button" class="primary" style="padding:6px 10px;font-size:12px" onclick="window.sendReq('${p.id}')">Add friend</button>`}
   </div>`;
 }
 function personFriendRow(p) {
@@ -3244,9 +3400,33 @@ window.searchPeople = async () => {
 };
 
 window.sendReq = async id => {
-  if (isDemoSession || !supabase) return toast('Friend request sent (preview mode)');
-  const { error } = await supabase.from('friend_requests').insert({ sender_id: user.id, receiver_id: id, status: 'pending' });
-  toast(error ? error.message : 'Friend request sent');
+  if (!id || id === user.id) return;
+  if (isDemoSession || !supabase) {
+    pendingFriendRequests.push({ id: 'demo-fr-' + Date.now(), sender_id: user.id, receiver_id: id, status: 'pending' });
+    toast('Friend request sent');
+    return loadFriendPanel();
+  }
+  const existing = pendingFriendRequests.find(r => r.sender_id === user.id && r.receiver_id === id && r.status === 'pending');
+  if (existing) return toast('Friend request already sent.');
+  const { data, error } = await supabase.from('friend_requests').insert({ sender_id: user.id, receiver_id: id, status: 'pending' }).select('id,sender_id,receiver_id,status').single();
+  if (error) return toast(error.message);
+  pendingFriendRequests.push(data);
+  toast('Friend request sent');
+  loadFriendPanel();
+};
+
+window.unsendReq = async id => {
+  if (!id) return;
+  if (isDemoSession || !supabase) {
+    pendingFriendRequests = pendingFriendRequests.filter(r => r.id !== id);
+    toast('Friend request unsent');
+    return loadFriendPanel();
+  }
+  const { error } = await supabase.from('friend_requests').delete().eq('id', id).eq('sender_id', user.id).eq('status', 'pending');
+  if (error) return toast(error.message);
+  pendingFriendRequests = pendingFriendRequests.filter(r => r.id !== id);
+  toast('Friend request unsent');
+  loadFriendPanel();
 };
 
 window.acceptReq = async id => {
@@ -3657,20 +3837,25 @@ async function renderResources() {
   content.innerHTML = `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
       <div>
-        <h2>📘 Formulas &amp; Study Resources</h2>
-        <p class="muted" style="margin-top:4px">Organize and share reference materials by subject and topic.</p>
+        <h2>🎓 Lectures, Videos &amp; Study Resources</h2>
+        <p class="muted" style="margin-top:4px">Upload lectures, video lessons, PDFs, documents and formula sheets for students to view.</p>
       </div>
     </div>
 
     <form id="resourceUploadForm" class="resource-form">
-      <input id="resTitle" placeholder="Formula sheet title (e.g., EE Power Systems Formulas)" required>
+      <input id="resTitle" placeholder="Lecture / video / resource title" required>
+      <select id="resType">
+        <option value="lecture">🎓 Lecture / Lesson</option>
+        <option value="video">🎬 Video Lesson</option>
+        <option value="resource">📘 Formula / PDF / Document</option>
+      </select>
       <select id="resSubject">
         <option value="EE">EE</option>
         <option value="Math">Math</option>
         <option value="ESAS">ESAS</option>
         <option value="General">General</option>
       </select>
-      <input id="resFile" type="file" accept=".pdf,.doc,.docx,image/*" required>
+      <input id="resFile" type="file" accept=".pdf,.doc,.docx,image/*,.mp4,.webm,.mov" required>
       <button type="submit" class="primary">⬆ Upload Resource</button>
     </form>
 
@@ -3681,6 +3866,7 @@ async function renderResources() {
     e.preventDefault();
     const title = $('resTitle').value.trim();
     const subject = $('resSubject').value;
+    const resourceType = $('resType')?.value || 'resource';
     const file = $('resFile').files?.[0];
     if (!title || !file) return;
 
@@ -3689,7 +3875,9 @@ async function renderResources() {
         id: 'res-' + Date.now(),
         title,
         subject,
+        resource_type: resourceType,
         file_name: file.name,
+        mime_type: file.type || '',
         file_url: URL.createObjectURL(file),
         created_at: new Date().toISOString()
       });
@@ -3765,8 +3953,8 @@ async function loadResourcesList(ceo) {
           <small>${esc(r.subject)} · ${esc(r.file_name)} · ${new Date(r.created_at).toLocaleDateString()}</small>
         </div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center">
-        <a class="primary" href="${esc(r.file_url)}" target="_blank" rel="noopener" download="${esc(r.file_name)}">⬇ Open / Download</a>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        ${String(r.mime_type || '').startsWith('video/') || /\.(mp4|webm|mov)$/i.test(r.file_name || '') ? `<video class="resource-video-preview" controls preload="metadata" src="${esc(r.file_url)}"></video><a class="primary" href="${esc(r.file_url)}" target="_blank" rel="noopener">↗ Full Video</a>` : `<a class="primary" href="${esc(r.file_url)}" target="_blank" rel="noopener" download="${esc(r.file_name)}">⬇ Open / Download</a>`}
         ${(ceo || r.owner_id === user.id || isDemoSession) ? `<button type="button" class="icon-btn" title="Delete file" onclick="window.deleteResource('${esc(r.id)}')">×</button>` : ''}
       </div>
     </div>
@@ -3865,16 +4053,42 @@ function applyFeatureTheme() {
   const base = FULL_THEMES[activeFullTheme] || FULL_THEMES.ocean;
   const accent = THEME_ACCENTS[featureAccent] || THEME_ACCENTS.cyan;
   const root = document.documentElement;
+
+  // Apply the selected FULL workspace theme to every shared CSS variable.
+  // This prevents old hard-coded ocean colors from remaining visible when
+  // switching to Royal Midnight or Substation Emerald.
+  const themeVars = {
+    '--bg-deep': base.bgDeep,
+    '--bg-panel': base.bgPanel,
+    '--bg-card': base.bgCard,
+    '--bg-input': activeFullTheme === 'midnight' ? '#050515' :
+                  activeFullTheme === 'emeraldDark' ? '#061b15' : '#060d1b',
+    '--text-main': base.textMain,
+    '--text-heading': base.textMain,
+    '--text-soft': activeFullTheme === 'midnight' ? '#c7c0ed' :
+                   activeFullTheme === 'emeraldDark' ? '#b7e4d0' : '#b6d8dc',
+    '--text-muted': base.textMuted,
+    '--primary': accent.main,
+    '--primary-soft': accent.soft,
+    '--primary-dark': activeFullTheme === 'midnight' ? '#5949bd' :
+                      activeFullTheme === 'emeraldDark' ? '#087a56' : '#087c99',
+    '--accent': activeFullTheme === 'midnight' ? '#d69cff' :
+                activeFullTheme === 'emeraldDark' ? '#6ee7b7' : '#f5c34f',
+    '--success': '#10b981',
+    '--danger': '#fb7185',
+    '--border-hv': accent.border,
+    '--border-bright': accent.border,
+    '--cyan': accent.main,
+    '--cyan-soft': accent.soft,
+    '--emerald': activeFullTheme === 'emeraldDark' ? '#10b981' : '#10b981'
+  };
+
   root.dataset.theme = activeFullTheme;
-  root.style.setProperty('--bg-deep', base.bgDeep);
-  root.style.setProperty('--bg-panel', base.bgPanel);
-  root.style.setProperty('--bg-card', base.bgCard);
-  root.style.setProperty('--text-main', base.textMain);
-  root.style.setProperty('--text-muted', base.textMuted);
-  root.style.setProperty('--cyan', accent.main);
-  root.style.setProperty('--cyan-soft', accent.soft);
-  root.style.setProperty('--primary', accent.main);
-  root.style.setProperty('--border-bright', accent.border);
+  Object.entries(themeVars).forEach(([name, value]) => root.style.setProperty(name, value));
+
+  // Keep the theme choice itself visually tied to the selected palette.
+  root.style.setProperty('--theme-glow', accent.border);
+
   localStorage.setItem('sejane-full-theme', activeFullTheme);
   localStorage.setItem('sejane-accent', featureAccent);
 }
@@ -3968,15 +4182,52 @@ document.addEventListener('input', e => { if (e.target.closest('#content')) save
 document.addEventListener('change', e => { if (e.target.closest('#content')) savePageDraft(); });
 document.addEventListener('visibilitychange', () => {
   savePageDraft();
-  if (document.visibilityState === 'hidden') savePracticeSession();
+  if (document.visibilityState === 'hidden') {
+    savePracticeSession();
+    const bulk = $('bulkText');
+    if (bulk) {
+      sessionStorage.setItem(`sejane-bulk-draft-${user?.id || 'guest'}`, bulk.value);
+      saveBulkImportState();
+    }
+  } else {
+    const bulk = $('bulkText');
+    const raw = sessionStorage.getItem(`sejane-bulk-draft-${user?.id || 'guest'}`);
+    if (bulk && raw && !bulk.value) bulk.value = raw;
+
+    // If Alt+Tab/page lifecycle caused the Bulk Import view to disappear,
+    // restore the exact modal and its text instead of returning to the bank list.
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(`sejane-bulk-open-${user?.id || 'guest'}`) || 'null');
+      if (saved?.bankId && !activeBulkImportBankId) activeBulkImportBankId = saved.bankId;
+      if (activeBulkImportBankId && banks.some(b => b.id === activeBulkImportBankId) && !$('bulkText')) {
+        window.bulkImportModal(activeBulkImportBankId, true);
+        if (saved?.text) $('bulkText').value = saved.text;
+      }
+    } catch (_) {}
+  }
+});
+
+window.addEventListener('pageshow', () => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(`sejane-bulk-open-${user?.id || 'guest'}`) || 'null');
+    if (saved?.bankId && banks.some(b => b.id === saved.bankId) && !$('bulkText')) {
+      activeBulkImportBankId = saved.bankId;
+      window.bulkImportModal(saved.bankId, true);
+      if (saved.text) $('bulkText').value = saved.text;
+    }
+  } catch (_) {}
 });
 window.addEventListener('pagehide', () => {
   savePageDraft();
   savePracticeSession();
+  const bulk = $('bulkText');
+  if (bulk) sessionStorage.setItem(`sejane-bulk-draft-${user?.id || 'guest'}`, bulk.value);
 });
 window.addEventListener('beforeunload', () => {
   savePageDraft();
   savePracticeSession();
+  const bulk = $('bulkText');
+  if (bulk) sessionStorage.setItem(`sejane-bulk-draft-${user?.id || 'guest'}`, bulk.value);
 });
 
 // Bootstrapping (guarded against mobile CP file-picker tab switches resetting uploads)
@@ -3989,7 +4240,10 @@ if (!supabase) {
     supabase.auth.onAuthStateChange((event, session) => {
       if (session?.user) {
         isDemoSession = false;
-        if (bootedUserId !== session.user.id || event === 'SIGNED_IN') {
+        // Do not rebuild the whole app when the existing authenticated tab
+        // regains focus or Supabase emits another auth event. Rebuilding here
+        // was causing temporary editors such as Bulk Import to disappear.
+        if (bootedUserId !== session.user.id) {
           if (bootedUserId === session.user.id && document.querySelector('input[type="file"]')) return;
           bootedUserId = session.user.id;
           startApp(session.user);
@@ -4674,13 +4928,14 @@ function renderQuizAndChessTab(host, peopleList) {
   host.innerHTML = `
     <div style="margin-bottom:18px">
       <span class="mono" style="color:#f59e0b;font-size:11px;font-weight:800">⚡ MULTIPLAYER QUIZ BATTLE SYSTEM</span>
-      <h3 style="font-size:18px;margin:4px 0 12px">⚔️ 1v1 &amp; Team Quiz Challenge</h3>
+      <h3 style="font-size:18px;margin:4px 0 12px">🏆 Open Multiplayer Quiz Challenge</h3>
       <div class="two-col-grid" style="gap:14px">
         <div>
           <label>1. Select Game Mode
             <select id="challengeMode">
-              <option value="1v1">⚔️ 1 vs 1 Duel (Challenge any Friend / Reviewee)</option>
-              <option value="team">🛡️ Team Battle Mode (2 to 5 Teammates Combined Score)</option>
+              <option value="open">🌐 Open Challenge — Invite Everyone</option>
+              <option value="1v1">⚔️ 1 vs 1 Duel</option>
+              <option value="team">🛡️ Team Battle Mode</option>
             </select>
           </label>
           <label>2. Select Public Question Bank / Topic
@@ -4699,12 +4954,15 @@ function renderQuizAndChessTab(host, peopleList) {
         </div>
         <div>
           <div id="soloOpponentBox">
-            <label>4. Choose Friend / Opponent to Challenge
+            <label>4. Choose Friend / Reviewee to Challenge
               <select id="challengeOpponent">
                 <option value="">-- Select any Friend or Reviewee --</option>
                 ${peopleList.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)}${p.role === 'ceo' ? ' (👑 CEO)' : ''}</option>`).join('')}
               </select>
             </label>
+          </div>
+          <div id="openInviteBox" style="margin-top:8px">
+            <div class="muted" style="font-size:12px">🌐 Open mode sends the challenge invitation to every available reviewee. You can still choose a specific opponent in 1v1 or build a squad in Team mode.</div>
           </div>
           <div id="teamRosterBox" class="hidden">
             <label>4. Build Your Squad (2 to 5 Players Total)
@@ -4721,6 +4979,7 @@ function renderQuizAndChessTab(host, peopleList) {
         </div>
       </div>
       <button type="button" class="primary full" style="margin-top:14px" onclick="window.createChallenge()">🚀 LAUNCH QUIZ CHALLENGE MATCH</button>
+      <div id="challengeLeaderboard" class="challenge-leaderboard" style="margin-top:16px"></div>
       <div id="challengeList" style="margin-top:16px"></div>
     </div>
 
@@ -4731,10 +4990,14 @@ function renderQuizAndChessTab(host, peopleList) {
   renderTeamRosterChips()
 
   $('challengeMode').onchange = () => {
-    const isTeam = $('challengeMode').value === 'team';
-    $('soloOpponentBox').classList.toggle('hidden', isTeam);
+    const mode = $('challengeMode').value;
+    const isTeam = mode === 'team';
+    const isOpen = mode === 'open';
+    $('soloOpponentBox').classList.toggle('hidden', isTeam || isOpen);
+    $('openInviteBox').classList.toggle('hidden', !isOpen);
     $('teamRosterBox').classList.toggle('hidden', !isTeam);
   };
+  $('challengeMode').dispatchEvent(new Event('change'));
   $('addTeammateBtn').onclick = () => {
     const selId = $('teamMemberSelect').value;
     if (!selId) return;

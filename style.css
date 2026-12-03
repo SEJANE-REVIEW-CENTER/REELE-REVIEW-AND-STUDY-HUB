@@ -1707,3 +1707,81 @@ html[data-theme="light"] .ceo-name {
   .arcade-tabs { grid-template-columns: repeat(2, 1fr); }
   .tetris-stage { grid-template-columns: 1fr; }
 }
+
+/* ============================================================
+   Theme-aligned reviewee controls, privacy actions & challenge ladder
+   ============================================================ */
+button.secondary,
+.secondary {
+  background: var(--bg-panel) !important;
+  color: var(--text-main) !important;
+  border: 1px solid var(--border-hv) !important;
+  border-radius: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+button.secondary:hover,
+.secondary:hover {
+  color: var(--cyan) !important;
+  border-color: var(--border-bright) !important;
+  background: color-mix(in srgb, var(--bg-panel) 82%, var(--cyan) 18%) !important;
+}
+
+.friend-request-row,
+.reviewee-row,
+.messenger-thread-item {
+  background: color-mix(in srgb, var(--bg-panel) 90%, var(--cyan) 10%);
+  color: var(--text-main);
+  border-color: var(--border-hv);
+}
+
+.chat-delete-btn.unsend-message-btn {
+  margin-top: 4px;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.chat-delete-btn.unsend-message-btn:hover { color: #fb7185; }
+
+.wall-reply-btn { font-size: 10px !important; padding: 4px 8px !important; }
+
+.challenge-ladder-card {
+  border: 1px solid var(--border-bright);
+  background:
+    radial-gradient(circle at top right, color-mix(in srgb, var(--cyan) 15%, transparent), transparent 45%),
+    var(--bg-card);
+}
+.challenge-ladder { margin-top: 10px; display: grid; gap: 6px; }
+.challenge-ladder-row {
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hv);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-panel) 88%, var(--cyan) 12%);
+}
+.challenge-ladder-row:first-child {
+  border-color: var(--amber);
+  box-shadow: 0 0 18px rgba(245,158,11,.15);
+}
+.ladder-rank { font-family: 'JetBrains Mono', monospace; font-weight: 900; color: var(--amber); }
+.ladder-name { font-weight: 800; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ladder-score { font-family: 'JetBrains Mono', monospace; font-weight: 900; color: var(--cyan); }
+
+/* Accent colors propagate through major interactive surfaces without changing the existing layout. */
+button.primary {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--cyan-soft) 65%, #0284c7 35%), var(--cyan)) !important;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--cyan) 32%, transparent) !important;
+}
+.navitem.active { color: var(--cyan) !important; border-color: var(--border-bright) !important; box-shadow: inset 3px 0 0 var(--cyan), 0 0 16px color-mix(in srgb, var(--cyan) 12%, transparent) !important; }
+.theme-choice.selected { color: var(--cyan) !important; border-color: var(--border-bright) !important; }
+
+/* Prevent a white flash when switching tabs or returning from the file picker. */
+html, body, #appView, #content { background-color: var(--bg-deep); }
+
+.resource-video-preview{width:min(260px,100%);max-height:150px;border-radius:10px;border:1px solid var(--border-hv);background:#000;}
