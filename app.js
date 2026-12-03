@@ -1,0 +1,4750 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+// Preserved Supabase & CEO Configuration
+const SUPABASE_URL = 'https://njyzzfoukultcomdcnzm.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_tqQCXc7i0Sr-jIdGlBrweA_7iYF0Jfe';
+const CEO_EMAIL = 'andriesejane8@gmail.com';
+
+const configured =
+  typeof SUPABASE_URL === 'string' &&
+  SUPABASE_URL.startsWith('https://') &&
+  !SUPABASE_URL.includes('PASTE_') &&
+  typeof SUPABASE_ANON_KEY === 'string' &&
+  SUPABASE_ANON_KEY.length > 20;
+
+let supabase = null;
+try {
+  if (configured) {
+    supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  }
+} catch (_initErr) {
+  supabase = null;
+}
+
+const $ = id => document.getElementById(id);
+const content = $('content');
+
+let authMode = 'signin';
+let user = null;
+let profile = null;
+let isDemoSession = false;
+let currentView = 'dashboard';
+let activeSubjectFilter = 'all';
+let activeSubtopicFilter = 'All';
+let activePortal = localStorage.getItem('sejane-active-portal') || 'electrical';
+const PORTAL_SUBJECTS = { electrical: ['Math', 'ESAS', 'EE'], civil: ['MSTC', 'HGE', 'PSAD'] };
+
+// Real-time online presence tracking (only active when online right now)
+let onlineUserIds = new Set();
+let presenceChannel = null;
+
+// Calendar state
+let calYear = new Date().getFullYear();
+let calMonth = new Date().getMonth();
+let selectedCalDate = new Date().toISOString().slice(0, 10);
+
+// Subject -> Subtopics segregation (Math, ESAS, EE)
+const SUBJECT_SUBTOPICS = {
+  Math: [
+    'Algebra',
+    'Trigonometry',
+    'Geometry',
+    'Analytic Geometry',
+    'Differential Calculus',
+    'Integral Calculus',
+    'Differential Equations',
+    'Probability & Statistics',
+    'Engineering Data Analysis',
+    'Advanced Engineering Math'
+  ],
+  ESAS: [
+    'Engineering Mechanics',
+    'Strength of Materials',
+    'Thermodynamics',
+    'Fluid Mechanics',
+    'Engineering Economics',
+    'Engineering Management',
+    'Physics & Chemistry',
+    'PEC & Electrical Safety',
+    'Computer Fundamentals'
+  ],
+  MSTC: ['Algebra', 'Trigonometry', 'Analytic Geometry', 'Differential Calculus', 'Integral Calculus', 'Differential Equations', 'Probability & Statistics', 'Engineering Mathematics'],
+  HGE: ['General Chemistry', 'Physics', 'Engineering Mechanics', 'Geology', 'Hydraulics', 'Environmental Science'],
+  PSAD: ['Structural Analysis', 'Reinforced Concrete Design', 'Steel Design', 'Timber Design', 'Foundation Engineering', 'Highway Engineering', 'Construction Methods'],
+  EE: [
+    'DC Circuits',
+    'AC Circuits & Phasors',
+    'Transformers',
+    'DC Machines',
+    'AC Machines & Induction Motors',
+    'Power Systems & Transmission',
+    'Protection & Switchgear',
+    'Electronics & Power Electronics',
+    'Illumination & Wiring'
+  ]
+};
+
+let banks = [];
+let friends = [];
+let allPeople = [];
+let selectedFriend = null;
+let activeBank = null;
+let quizQuestions = [];
+let quizIndex = 0;
+let quizAnswers = {};
+let quizChecked = {};
+let isPracticing = false;
+let chatTimer = null;
+let unreadPollTimer = null;
+let challengeTimer = null;
+let challengeBoardTimer = null;
+let challengeSession = null;
+let selectedTeamMembers = [];
+let unreadSenders = [];
+
+const SEED_BANKS = [
+  {
+    id: 'demo-bank-ee-1',
+    owner_id: 'ceo-sejane-id',
+    title: 'Sejane CEO Official EE Set 01 — Power & Circuits',
+    subject: 'EE',
+    subtopic: 'AC Circuits & Phasors',
+    is_public: true,
+    profiles: { display_name: 'Engr. Jan Andrie G. Sejane', role: 'ceo' },
+    questions: [
+      {
+        id: 'q-ee-1',
+        bank_id: 'demo-bank-ee-1',
+        question_text: 'In a balanced three-phase Y-connected system with line voltage V_L, what is the phase voltage V_ph?',
+        choice_a: 'V_L',
+        choice_b: 'V_L / sqrt(3)',
+        choice_c: 'sqrt(3) * V_L',
+        choice_d: 'V_L / 3',
+        correct_answer: 'B',
+        explanation: 'For a wye (Y) connection, V_ph = V_L / sqrt(3).'
+      },
+      {
+        id: 'q-ee-2',
+        bank_id: 'demo-bank-ee-1',
+        question_text: 'What is the synchronous speed of a 6-pole induction motor operating on a 60 Hz power system?',
+        choice_a: '900 rpm',
+        choice_b: '1000 rpm',
+        choice_c: '1200 rpm',
+        choice_d: '1800 rpm',
+        correct_answer: 'C',
+        explanation: 'N_s = 120 * f / P = 120 * 60 / 6 = 1200 rpm.'
+      }
+    ]
+  },
+  {
+    id: 'demo-bank-math-1',
+    owner_id: 'ceo-sejane-id',
+    title: 'Sejane CEO Math — Algebra & Transforms',
+    subject: 'Math',
+    subtopic: 'Algebra',
+    is_public: true,
+    profiles: { display_name: 'Engr. Jan Andrie G. Sejane', role: 'ceo' },
+    questions: [
+      {
+        id: 'q-math-1',
+        bank_id: 'demo-bank-math-1',
+        question_text: 'If log_2(x) + log_2(x - 2) = 3, what is the value of x?',
+        choice_a: '2',
+        choice_b: '4',
+        choice_c: '6',
+        choice_d: '8',
+        correct_answer: 'B',
+        explanation: 'log_2(x(x-2)) = 3 => x^2 - 2x - 8 = 0 => (x-4)(x+2) = 0 => x = 4.'
+      }
+    ]
+  },
+  {
+    id: 'demo-bank-math-2',
+    owner_id: 'ceo-sejane-id',
+    title: 'Sejane CEO Math — Trigonometry Identities',
+    subject: 'Math',
+    subtopic: 'Trigonometry',
+    is_public: true,
+    profiles: { display_name: 'Engr. Jan Andrie G. Sejane', role: 'ceo' },
+    questions: [
+      {
+        id: 'q-math-2',
+        bank_id: 'demo-bank-math-2',
+        question_text: 'Simplify sin(2A) / (1 + cos(2A)).',
+        choice_a: 'cot(A)',
+        choice_b: 'tan(A)',
+        choice_c: 'sec(A)',
+        choice_d: 'csc(A)',
+        correct_answer: 'B',
+        explanation: '2 sin(A) cos(A) / (2 cos^2(A)) = sin(A)/cos(A) = tan(A).'
+      }
+    ]
+  },
+  {
+    id: 'demo-bank-esas-1',
+    owner_id: 'ceo-sejane-id',
+    title: 'Sejane CEO ESAS — Thermodynamics & Laws',
+    subject: 'ESAS',
+    subtopic: 'Thermodynamics',
+    is_public: true,
+    profiles: { display_name: 'Engr. Jan Andrie G. Sejane', role: 'ceo' },
+    questions: [
+      {
+        id: 'q-esas-1',
+        bank_id: 'demo-bank-esas-1',
+        question_text: 'Which law of thermodynamics defines absolute temperature and states that entropy of an isolated system never decreases?',
+        choice_a: 'Zeroth Law',
+        choice_b: 'First Law',
+        choice_c: 'Second Law',
+        choice_d: 'Third Law',
+        correct_answer: 'C',
+        explanation: 'The Second Law introduces entropy (dS >= dQ / T).'
+      }
+    ]
+  }
+];
+
+const SEED_PEOPLE = [
+  { id: 'ceo-sejane-id', display_name: 'Engr. Jan Andrie G. Sejane', nickname: 'CEO Sejane', avatar_url: '2x2.webp', role: 'ceo' },
+  { id: 'peer-01', display_name: 'Mikaela Santos', nickname: 'Mika', avatar_url: '', role: 'reviewee' },
+  { id: 'peer-02', display_name: 'Carlos Mendoza', nickname: 'Caloy', avatar_url: '', role: 'reviewee' },
+  { id: 'peer-03', display_name: 'Rhea Villanueva', nickname: 'Rhea', avatar_url: '', role: 'reviewee' },
+  { id: 'peer-04', display_name: 'Marco Reyes', nickname: 'Marco', avatar_url: '', role: 'reviewee' }
+];
+
+let demoMessages = [
+  {
+    id: 'm1',
+    sender_id: 'ceo-sejane-id',
+    receiver_id: 'demo-user-id',
+    body: 'Welcome to Sejane REE Study Network! Check out the Math, ESAS, and EE banks.',
+    created_at: new Date(Date.now() - 120000).toISOString()
+  },
+  {
+    id: 'm2',
+    sender_id: 'peer-01',
+    receiver_id: 'demo-user-id',
+    body: 'Tara 1v1 or Team Challenge mamaya sa AC Circuits!',
+    created_at: new Date(Date.now() - 30000).toISOString()
+  }
+];
+
+let demoResources = [
+  {
+    id: 'res-demo-1',
+    title: 'Complete EE Formulas & Phasor Cheat Sheet (PDF)',
+    subject: 'EE',
+    file_name: 'SEJANE_EE_Formulas_2026.pdf',
+    file_url: '#',
+    created_at: new Date().toISOString()
+  }
+];
+
+let demoCommunityMessages = [
+  {
+    id: 'cm-1',
+    sender_id: 'ceo-sejane-id',
+    body: 'Good luck sa lahat ng REE Reviewees! Drop your questions or formulas here.',
+    created_at: new Date(Date.now() - 360000).toISOString(),
+    profiles: { display_name: 'Engr. Jan Andrie G. Sejane', avatar_url: '2x2.webp', role: 'ceo' }
+  }
+];
+let demoCommunityReactions = [
+  { message_id: 'cm-1', user_id: 'peer-01', emoji: '🔥' }
+];
+let demoPrivateReactions = [];
+let demoChallenges = [];
+
+function toast(msg) {
+  const t = $('toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+function esc(s = '') {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[c]));
+}
+
+function isCeoAccount(email, role) {
+  return role === 'ceo' || (email && email.toLowerCase() === CEO_EMAIL.toLowerCase());
+}
+
+function ceoBadge(flag) {
+  return flag
+    ? `<span style="margin-left:6px;font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(245,158,11,0.16);color:#f59e0b;border:1px solid rgba(245,158,11,0.45);font-weight:700">👑 CEO</span>`
+    : '';
+}
+
+function avatarHTML(person, size = 36) {
+  const url = person?.avatar_url || '';
+  const name = person?.display_name || 'R';
+  if (url) {
+    return `<img class="user-avatar" src="${esc(url)}" alt="${esc(name)}" style="width:${size}px;height:${size}px" onerror="this.style.display='none'">`;
+  }
+  return `<span class="user-avatar avatar-fallback" style="width:${size}px;height:${size}px">${esc(name.slice(0, 1).toUpperCase())}</span>`;
+}
+
+function isUserOnline(uid) {
+  if (!uid) return false;
+  if (user && uid === user.id) return true;
+  return onlineUserIds.has(uid);
+}
+
+function setupPresence() {
+  if (presenceChannel && supabase) {
+    try { supabase.removeChannel(presenceChannel); } catch (_e) {}
+    presenceChannel = null;
+  }
+  onlineUserIds = new Set(user ? [user.id] : []);
+  if (isDemoSession || !supabase || !user) return;
+
+  presenceChannel = supabase.channel('sejane-online-presence', {
+    config: { presence: { key: user.id } }
+  });
+
+  presenceChannel
+    .on('presence', { event: 'sync' }, () => {
+      const state = presenceChannel.presenceState();
+      const next = new Set([user.id]);
+      Object.keys(state).forEach(k => next.add(k));
+      onlineUserIds = next;
+      if (currentView === 'chat') {
+        updateChatPresenceIndicators();
+      }
+      if (currentView === 'friends' && typeof renderAllRevieweesPresence === 'function') {
+        renderAllRevieweesPresence();
+      }
+    })
+    .subscribe(async status => {
+      if (status === 'SUBSCRIBED') {
+        await presenceChannel.track({
+          user_id: user.id,
+          online_at: new Date().toISOString()
+        });
+      }
+    });
+}
+
+function updateChatPresenceIndicators() {
+  document.querySelectorAll('[data-presence-uid]').forEach(el => {
+    const uid = el.dataset.presenceUid;
+    const active = isUserOnline(uid);
+    el.classList.toggle('hidden', !active);
+  });
+  document.querySelectorAll('[data-presence-label]').forEach(el => {
+    const uid = el.dataset.presenceLabel;
+    const active = isUserOnline(uid);
+    el.textContent = active ? '● Active now' : 'Offline';
+    el.style.color = active ? '#22c55e' : '#94a3b8';
+  });
+}
+
+function subjectLogoSVG(subject = 'EE', sizeClass = 'subject-logo-md') {
+  const norm = (subject || 'EE').toUpperCase();
+  const variantClass =
+    norm === 'MATH' ? 'subject-logo-math' :
+    norm === 'ESAS' ? 'subject-logo-esas' :
+    'subject-logo-ee';
+
+  if (norm === 'MATH') {
+    return `<span class="subject-logo-box ${sizeClass} ${variantClass}" aria-hidden="true" title="Mathematics">
+      <svg viewBox="0 0 28 28" width="72%" height="72%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 22h20M7 24V5"/>
+        <path d="M16 7c-2.2 0-3 1.5-3 4.5v5c0 3-.8 4.5-3 4.5"/>
+        <polyline points="16 18 22 9"/>
+        <polygon points="19.5 9 22 9 22 11.5" fill="currentColor"/>
+      </svg>
+    </span>`;
+  }
+  if (norm === 'ESAS') {
+    return `<span class="subject-logo-box ${sizeClass} ${variantClass}" aria-hidden="true" title="ESAS">
+      <svg viewBox="0 0 28 28" width="72%" height="72%" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="14" cy="14" r="2.4" fill="currentColor"/>
+        <ellipse cx="14" cy="14" rx="10.5" ry="4.5" transform="rotate(-28 14 14)"/>
+        <ellipse cx="14" cy="14" rx="10.5" ry="4.5" transform="rotate(28 14 14)"/>
+      </svg>
+    </span>`;
+  }
+  return `<span class="subject-logo-box ${sizeClass} ${variantClass}" aria-hidden="true" title="Electrical Engineering">
+    <svg viewBox="0 0 28 28" width="72%" height="72%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 15c2.2-6 4.4-6 6.6 0s4.4 6 6.6 0 4.4-6 6.6 0 1.4 2.2 2.2 2.5"/>
+      <circle cx="8" cy="8" r="2"/>
+      <path d="M17 6l5 3-5 3"/>
+    </svg>
+  </span>`;
+}
+
+/* ============================================================
+   FACEBOOK-STYLE NAVIGATION
+   ============================================================ */
+function navigateToView(view, pushHistory = true) {
+  currentView = view;
+  document.querySelectorAll('.navitem').forEach(item => {
+    item.classList.toggle('active', item.dataset.view === view);
+  });
+
+  if (pushHistory && window.location.hash !== `#${view}`) {
+    window.history.pushState({ view }, '', `#${view}`);
+  }
+
+  if (view === 'chat') {
+    markAllMessagesRead();
+    if (!selectedFriend && friends.length) {
+      selectedFriend = friends[0].sender_id === user.id
+        ? friends[0].receiver_id
+        : friends[0].sender_id;
+    }
+  }
+
+  render();
+  restorePageDraft();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+window.navigateToView = navigateToView;
+
+window.addEventListener('popstate', e => {
+  if (!user) return;
+  // Do not let browser Back unexpectedly close an active MCQ session.
+  if (isPracticing) {
+    window.history.pushState({ view: currentView, practice: true }, '', window.location.href);
+    return;
+  }
+  const view = e.state?.view || window.location.hash.replace('#', '') || 'dashboard';
+  navigateToView(view, false);
+});
+
+$('nav').addEventListener('click', e => {
+  const button = e.target.closest('.navitem[data-view]');
+  if (!button) return;
+  navigateToView(button.dataset.view);
+});
+
+if ($('menuBarBtn')) {
+  $('menuBarBtn').onclick = () => {
+    navigateToView('menu');
+  };
+}
+
+function renderMenuHub() {
+  const unreadCount = unreadSenders.reduce((sum, s) => sum + s.count, 0);
+  const unreadLabel = unreadSenders.length
+    ? `New message from ${unreadSenders.map(s => s.sender_name).join(', ')}`
+    : 'Private Messenger & Group Chats';
+
+  const items = [
+    ...(isCeoAccount(user?.email, profile?.role) ? [{ view: 'admin', ico: '👑', title: 'CEO · Member Activity', desc: 'View registered reviewees, sign-up dates & recent logins' }] : []),
+    { view: 'dashboard', ico: '▦', title: 'Control Dashboard', desc: 'Overview, stats, board exam countdown & timer' },
+    { view: 'banks', ico: '▤', title: 'Question Banks', desc: 'Browse subject banks for the selected engineering portal' },
+    { view: 'friends', ico: '♧', title: 'Reviewees & Friends', desc: 'Find reviewees, accept requests & connect' },
+    { view: 'chat', ico: '💬', title: 'Messages (Messenger)', desc: unreadLabel, badge: unreadCount },
+    { view: 'community', ico: '💬', title: 'Community Chat', desc: 'Live reviewee channel chat, photos & reactions' },
+    { view: 'games', ico: '📝', title: 'Quiz Challenge Arena', desc: '1v1 and Team Quiz Challenges using public question banks' },
+    { view: 'wall', ico: '📰', title: 'Community Wall', desc: 'Post status updates, comment and react with reviewees' },
+    { view: 'profile', ico: '◎', title: 'My Student Profile', desc: 'Edit your name, gender, birthday, address, school & photo' },
+    { view: 'study', ico: '◷', title: 'Study Tools & Calendar', desc: 'Pomodoro timer, schedule & personal calendar' },
+    { view: 'journal', ico: '▤', title: 'Study Journal & Notes', desc: 'Organize personal notes by title and topic' },
+    { view: 'announcements', ico: '✉', title: 'Announcements', desc: 'Official updates from the review center' },
+    { view: 'resources', ico: '⇩', title: 'Study Resources', desc: 'Browse and share organized review materials' },
+    { view: 'settings', ico: '⚙', title: 'Theme & Settings', desc: 'Appearance skins & board exam target date' }
+  ];
+
+  content.innerHTML = `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
+      <div>
+        <h2>☰ Menu Navigation Hub</h2>
+        <p class="muted">Select any section below to open its dedicated workspace page.</p>
+      </div>
+      <button type="button" class="primary" onclick="window.navigateToView('dashboard')">← Back to Dashboard</button>
+    </div>
+    <div class="fb-menu-grid">
+      ${items.map(it => `
+        <button type="button" class="fb-menu-tile" onclick="window.navigateToView('${it.view}')">
+          <div class="fb-menu-tile-ico">${it.ico}</div>
+          <div style="min-width:0;flex:1">
+            <div class="fb-menu-tile-title">${esc(it.title)}</div>
+            <div class="fb-menu-tile-desc">${esc(it.desc)}</div>
+          </div>
+          ${it.badge ? `<span class="nav-red-badge">${it.badge}</span>` : ''}
+        </button>
+      `).join('')}
+    </div>
+  </div>`;
+}
+
+/* ============================================================
+   AUTH & SESSION MANAGEMENT
+   ============================================================ */
+function setAuthMode(mode) {
+  authMode = mode;
+  $('signinTab').classList.toggle('selected', mode === 'signin');
+  $('signupTab').classList.toggle('selected', mode === 'signup');
+  $('nameField').classList.toggle('hidden', mode !== 'signup');
+  $('authSubmit').textContent = mode === 'signin' ? 'Energize Session (Sign in)' : 'Create account';
+  $('authMessage').textContent = '';
+}
+
+$('signinTab').onclick = () => setAuthMode('signin');
+$('signupTab').onclick = () => setAuthMode('signup');
+
+function activateDemoSession(customName = 'Jan Andrie Sejane (Preview)') {
+  isDemoSession = true;
+  user = { id: 'demo-user-id', email: 'reviewee.preview@sejaneree.local' };
+  profile = {
+    id: 'demo-user-id',
+    display_name: customName,
+    nickname: 'Reviewee',
+    gender: '',
+    birthday: '',
+    location: '',
+    school: '',
+    avatar_url: '',
+    role: 'reviewee'
+  };
+  startApp(user);
+  toast('Preview Study Mode energized. All features are interactive!');
+}
+
+$('demoPreviewBtn').onclick = () => {
+  const typedName = $('displayName').value.trim();
+  activateDemoSession(typedName || 'Jan Andrie Sejane (Preview)');
+};
+
+function showEmailConfirmationMessage(email, includeResend = true) {
+  const message = $('authMessage');
+  message.textContent =
+    'Please open your Gmail and confirm your sign-up process. Check your Inbox or Spam folder, click the confirmation link, then return here to sign in.';
+  if (!includeResend) return;
+
+  const resend = document.createElement('button');
+  resend.type = 'button';
+  resend.className = 'primary';
+  resend.style.cssText = 'display:block;margin:10px auto 0;';
+  resend.textContent = 'Resend confirmation email';
+  resend.addEventListener('click', async () => {
+    resend.disabled = true;
+    resend.textContent = 'Sending…';
+    try {
+      const { error } = await supabase.auth.resend({ type: 'signup', email });
+      if (error) throw error;
+      message.firstChild.textContent = 'Confirmation email sent! Check your Gmail Inbox and Spam folder.';
+      resend.textContent = 'Email sent';
+    } catch (err) {
+      message.firstChild.textContent = `Could not resend yet: ${err.message}`;
+      resend.disabled = false;
+      resend.textContent = 'Try resending confirmation email';
+    }
+  });
+  message.appendChild(resend);
+}
+
+$('authForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const email = $('email').value.trim();
+  const password = $('password').value;
+  $('authMessage').textContent = '';
+
+  if (!supabase) {
+    $('authMessage').textContent = 'Supabase is not configured or unreachable; Preview Mode is available below.';
+    return;
+  }
+
+  try {
+    isDemoSession = false;
+    if (authMode === 'signup') {
+      const display_name = $('displayName').value.trim() || email.split('@')[0];
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { display_name } }
+      });
+      if (error) throw error;
+      if (data.session) {
+        $('authMessage').textContent = 'Account created and signed in.';
+      } else {
+        showEmailConfirmationMessage(email, true);
+      }
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    }
+  } catch (err) {
+    const authError = `${err.code || ''} ${err.message || ''}`.toLowerCase();
+    if (authError.includes('email_not_confirmed') || authError.includes('email not confirmed')) {
+      showEmailConfirmationMessage(email, true);
+    } else {
+      $('authMessage').textContent = `${err.message} — Or launch Preview Mode below.`;
+    }
+  }
+});
+
+$('logoutBtn').onclick = async () => {
+  try {
+    if (presenceChannel && supabase) await supabase.removeChannel(presenceChannel);
+    if (!isDemoSession && supabase) await supabase.auth.signOut();
+  } catch (_err) {}
+  presenceChannel = null;
+  onlineUserIds = new Set();
+  if (chatTimer) clearInterval(chatTimer);
+  if (unreadPollTimer) clearInterval(unreadPollTimer);
+  if (challengeTimer) clearInterval(challengeTimer);
+  isDemoSession = false;
+  user = null;
+  profile = null;
+  showAuth();
+};
+
+function showAuth() {
+  $('authView').classList.remove('hidden');
+  $('appView').classList.add('hidden');
+  $('nav').classList.add('hidden');
+  $('logoutBtn').classList.add('hidden');
+  if ($('menuBarBtn')) $('menuBarBtn').classList.add('hidden');
+  if ($('topbarMsgAlert')) $('topbarMsgAlert').classList.add('hidden');
+  $('userTag').textContent = '';
+  $('profileMini').innerHTML = '';
+}
+
+async function startApp(u) {
+  user = u;
+  $('authView').classList.add('hidden');
+  $('appView').classList.remove('hidden');
+  $('nav').classList.remove('hidden');
+  $('logoutBtn').classList.remove('hidden');
+  if ($('menuBarBtn')) $('menuBarBtn').classList.remove('hidden');
+  $('userTag').textContent = u.email;
+
+  await loadProfile();
+  setupPresence();
+  await loadBanks();
+  restorePracticeSession();
+  await loadFriends();
+  await checkUnreadMessages();
+
+  if (unreadPollTimer) clearInterval(unreadPollTimer);
+  unreadPollTimer = setInterval(checkUnreadMessages, 5000);
+
+  const hashView = window.location.hash.replace('#', '');
+  if (hashView) currentView = hashView;
+  if (isPracticing) renderQuiz();
+  else render();
+  restorePageDraft();
+}
+
+async function loadProfile() {
+  const fallbackName =
+    user?.user_metadata?.display_name ||
+    user?.email?.split('@')[0] ||
+    'REE Reviewee';
+
+  if (isDemoSession || !supabase) {
+    profile = profile || {
+      id: user.id,
+      display_name: fallbackName,
+      nickname: '',
+      location: '',
+      school: '',
+      birthday: '',
+      gender: '',
+      avatar_url: '',
+      role: 'reviewee'
+    };
+  } else {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      if (error) throw error;
+      if (data) {
+        profile = data;
+      } else {
+        const initial = {
+          id: user.id,
+          display_name: fallbackName,
+          nickname: '',
+          location: '',
+          school: '',
+          birthday: null,
+          gender: '',
+          avatar_url: '',
+          role: user.email?.toLowerCase() === CEO_EMAIL.toLowerCase() ? 'ceo' : 'reviewee'
+        };
+        const { data: created, error: insertError } = await supabase
+          .from('profiles')
+          .upsert(initial, { onConflict: 'id' })
+          .select()
+          .single();
+        if (insertError) throw insertError;
+        profile = created;
+      }
+    } catch (_err) {
+      profile = profile || { id: user.id, display_name: fallbackName, role: 'reviewee' };
+    }
+  }
+
+  const ceo = isCeoAccount(user?.email, profile?.role);
+  $('profileMini').innerHTML = `
+    <div style="display:flex;align-items:center;gap:9px;margin:8px 0">
+      ${avatarHTML(profile, 34)}
+      <div class="profile-line">
+        Signed in as <b>${esc(profile?.display_name || user.email)}</b>
+        ${ceoBadge(ceo)}
+      </div>
+    </div>`;
+
+  if (ceo) {
+    $('userTag').innerHTML = `${esc(user.email)}${ceoBadge(true)}`;
+  }
+}
+
+async function loadBanks() {
+  if (isDemoSession || !supabase) {
+    if (!banks.length) {
+      banks = SEED_BANKS.map(b => ({ ...b, questions: [...b.questions] }));
+    }
+    return;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('question_banks')
+      .select('*, questions(id)')
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+
+    const { data: profs } = await supabase.from('profiles').select('id, display_name, avatar_url, role');
+    const profMap = new Map((profs || []).map(p => [p.id, p]));
+
+    banks = (data || []).map(b => ({
+      ...b,
+      subtopic: b.subtopic || 'General',
+      profiles: profMap.get(b.owner_id) || { display_name: 'Reviewee', role: 'reviewee' }
+    }));
+  } catch (_err) {
+    if (!banks.length) {
+      banks = SEED_BANKS.map(b => ({ ...b, questions: [...b.questions] }));
+    }
+  }
+}
+
+async function loadFriends() {
+  if (isDemoSession || !supabase) {
+    friends = [
+      { id: 'fr-1', sender_id: 'ceo-sejane-id', receiver_id: user.id, status: 'accepted' },
+      { id: 'fr-2', sender_id: user.id, receiver_id: 'peer-01', status: 'accepted' },
+      { id: 'fr-3', sender_id: user.id, receiver_id: 'peer-02', status: 'accepted' },
+      { id: 'fr-4', sender_id: user.id, receiver_id: 'peer-03', status: 'accepted' }
+    ];
+    allPeople = SEED_PEOPLE;
+    return;
+  }
+
+  try {
+    const { data } = await supabase
+      .from('friend_requests')
+      .select('*')
+      .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
+      .eq('status', 'accepted');
+    friends = data || [];
+
+    const { data: profs } = await supabase
+      .from('reviewee_directory')
+      .select('id, display_name, nickname, avatar_url, cover_url, bio, school, role')
+      .neq('id', user.id)
+      .limit(200);
+    allPeople = profs || [];
+  } catch (_err) {
+    friends = [];
+  }
+}
+
+/* ============================================================
+   RED DOT UNREAD MESSAGE TRACKING
+   ============================================================ */
+function lastReadStorageKey() {
+  return `sejane-msg-last-read-${user?.id || 'demo'}`;
+}
+
+function getLastReadMap() {
+  try {
+    return JSON.parse(localStorage.getItem(lastReadStorageKey()) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function markThreadRead(senderId) {
+  if (!senderId) return;
+  const map = getLastReadMap();
+  map[senderId] = new Date().toISOString();
+  localStorage.setItem(lastReadStorageKey(), JSON.stringify(map));
+  checkUnreadMessages();
+}
+
+function markAllMessagesRead() {
+  if (selectedFriend) markThreadRead(selectedFriend);
+}
+
+async function checkUnreadMessages() {
+  if (!user) return;
+  const lastReadMap = getLastReadMap();
+  const countsBySender = new Map();
+
+  if (isDemoSession || !supabase) {
+    demoMessages.forEach(m => {
+      if (m.receiver_id === user.id && m.sender_id !== user.id) {
+        const lastSeen = lastReadMap[m.sender_id] || '1970-01-01T00:00:00.000Z';
+        if (m.created_at > lastSeen && !(currentView === 'chat' && selectedFriend === m.sender_id)) {
+          countsBySender.set(m.sender_id, (countsBySender.get(m.sender_id) || 0) + 1);
+        }
+      }
+    });
+  } else {
+    try {
+      const { data } = await supabase
+        .from('messages')
+        .select('id, sender_id, created_at')
+        .eq('receiver_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(100);
+
+      (data || []).forEach(m => {
+        const lastSeen = lastReadMap[m.sender_id] || '1970-01-01T00:00:00.000Z';
+        if (m.created_at > lastSeen && !(currentView === 'chat' && selectedFriend === m.sender_id)) {
+          countsBySender.set(m.sender_id, (countsBySender.get(m.sender_id) || 0) + 1);
+        }
+      });
+    } catch (_err) {}
+  }
+
+  unreadSenders = [];
+  for (const [sid, count] of countsBySender.entries()) {
+    const person = allPeople.find(p => p.id === sid) || SEED_PEOPLE.find(p => p.id === sid);
+    unreadSenders.push({
+      sender_id: sid,
+      sender_name: person?.display_name || 'Someone',
+      count
+    });
+  }
+
+  const totalUnread = unreadSenders.reduce((sum, s) => sum + s.count, 0);
+  const badge = $('navMsgBadge');
+  if (badge) {
+    if (totalUnread > 0) {
+      badge.textContent = totalUnread;
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+
+  const alertBtn = $('topbarMsgAlert');
+  const alertText = $('topbarMsgAlertText');
+  if (alertBtn && alertText) {
+    if (unreadSenders.length > 0) {
+      const names = unreadSenders.map(s => s.sender_name).join(', ');
+      alertText.textContent = `New message from ${names}`;
+      alertBtn.classList.remove('hidden');
+      alertBtn.onclick = () => {
+        selectedFriend = unreadSenders[0].sender_id;
+        navigateToView('chat');
+      };
+    } else {
+      alertBtn.classList.add('hidden');
+    }
+  }
+}
+
+/* ============================================================
+   MAIN ROUTER
+   ============================================================ */
+function render() {
+  const titles = {
+    menu: 'Menu navigation hub',
+    admin: 'CEO member activity',
+    dashboard: 'Your study dashboard',
+    banks: 'Question Banks',
+    friends: 'Reviewees & friends',
+    chat: 'Messages (Messenger)',
+    profile: 'My student profile',
+    study: 'Study tools & calendar',
+    resources: 'Formulas & resources',
+    community: 'Community Chat',
+    games: 'Multiplayer Games Arena',
+    wall: 'Community Wall',
+    settings: 'Theme & settings',
+    journal: 'Study Journal & Notes',
+    announcements: 'Announcements'
+  };
+
+  $('pageTitle').textContent = titles[currentView] || 'Study dashboard';
+
+  const views = {
+    menu: renderMenuHub,
+    admin: renderCeoAdmin,
+    dashboard: renderDashboard,
+    banks: renderBanks,
+    friends: renderFriends,
+    chat: renderChat,
+    profile: renderProfile,
+    study: renderStudyTools,
+    resources: renderResources,
+    community: renderCommunity,
+    games: renderGamesArena,
+    wall: renderCommunityWall,
+    settings: renderSettings,
+    journal: renderJournal,
+    announcements: renderAnnouncements
+  };
+  (views[currentView] || renderDashboard)();
+  content.classList.remove('view-pop-in');
+  void content.offsetWidth;
+  content.classList.add('view-pop-in');
+}
+
+function totalQuestionCount() {
+  return banks.reduce((sum, b) => sum + (b.questions?.length || 0), 0);
+}
+
+/* ============================================================
+   DASHBOARD VIEW
+   ============================================================ */
+function renderDashboard() {
+  const ceo = isCeoAccount(user?.email, profile?.role);
+  const portalSubjectsForStats = PORTAL_SUBJECTS[activePortal] || PORTAL_SUBJECTS.electrical;
+  const portalBanks = banks.filter(b => portalSubjectsForStats.some(subject => subject.toLowerCase() === (b.subject || '').toLowerCase()));
+  const ceoBanks = portalBanks.filter(b => b.is_public && b.profiles?.role === 'ceo');
+  const publicBanks = portalBanks.filter(b => b.is_public);
+  const myBanks = portalBanks.filter(b => b.owner_id === user.id);
+
+  const quickStartText = ceo
+    ? `As CEO (<b>${esc(CEO_EMAIL)}</b>), you can create <b>Public</b> question banks organized by subject and topic (Algebra, Trigonometry, Geometry, etc.) for all reviewees.`
+    : `Practice official <b>Public</b> question banks from the CEO, or create your own <b>Private/Individual</b> question bank for personal review.`;
+
+  const portalSubjects = PORTAL_SUBJECTS[activePortal] || PORTAL_SUBJECTS.electrical;
+  const portalSubjectCards = portalSubjects.map(subject => {
+    const details = {
+      Math: ['MATHEMATICS', 'ALGEBRA • TRIGO • GEOMETRY • CALCULUS', 'Algebra, Trigonometry, Geometry and Calculus.'],
+      ESAS: ['ESAS', 'MECHANICS • THERMO • FLUIDS • PEC', 'Mechanics, Thermodynamics, Fluid Mechanics and Economics.'],
+      EE: ['ELECTRICAL ENGINEERING', 'CIRCUITS • MACHINES • POWER SYSTEMS', 'Circuits, Transformers, Electrical Machines and Power Systems.'],
+      MSTC: ['MATHEMATICS, SCIENCE & TECHNOLOGY', 'MSTC', 'Mathematics, science and technology subjects for Civil Engineering.'],
+      HGE: ['HYDRAULICS & GEOTECHNICAL ENGINEERING', 'HGE', 'Hydraulics, soil mechanics and geotechnical engineering.'],
+      PSAD: ['PRINCIPLES & STRUCTURAL ANALYSIS / DESIGN', 'PSAD', 'Structural analysis and design subjects.']
+    }[subject];
+    return `<div class="card span-4 subject-card"><div class="subject-card-head">${subjectLogoSVG(subject, 'subject-logo-lg')}<div><h3>${details[0]}</h3><div class="subject-card-sub">${details[1]}</div></div></div><p style="margin:10px 0 14px;color:#94a3b8;font-size:13px">${details[2]}</p><button type="button" class="primary" onclick="window.subjectBanks('${subject}')">${subjectLogoSVG(subject, 'subject-logo-sm')}<span>Explore ${subject} Topics</span></button></div>`;
+  }).join('');
+
+  content.innerHTML = `<div class="card" style="margin-bottom:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h2>SEJANE REELE AND CELE REVIEW AND STUDY HUB</h2><p class="muted">Choose your engineering review portal. Student accounts, community and study tools are shared.</p></div><label style="min-width:240px">Engineering Portal<select id="portalSelector"><option value="electrical" ${activePortal === 'electrical' ? 'selected' : ''}>Electrical Engineering</option><option value="civil" ${activePortal === 'civil' ? 'selected' : ''}>Civil Engineering</option></select></label></div></div><div class="content-grid">
+    <div class="card span-4">
+      <span class="muted">CEO &amp; PUBLIC BANKS</span>
+      <div class="mono" style="font-size:28px;font-weight:800;margin:6px 0;color:#00f0ff">${publicBanks.length}</div>
+      <span class="muted">${ceoBanks.length} Official CEO Banks · ${myBanks.length} Yours</span>
+    </div>
+    <div class="card span-4">
+      <span class="muted">QUESTIONS AVAILABLE</span>
+      <div class="mono" style="font-size:28px;font-weight:800;margin:6px 0;color:#f59e0b">${portalBanks.reduce((sum, bank) => sum + (bank.questions?.length || 0), 0)}</div>
+      <span class="muted">Question banks in ${activePortal === 'civil' ? 'Civil Engineering' : 'Electrical Engineering'} portal</span>
+    </div>
+    <div class="card span-4">
+      <span class="muted">FRIENDS &amp; TEAMMATES</span>
+      <div class="mono" style="font-size:28px;font-weight:800;margin:6px 0;color:#10b981">${friends.length}</div>
+      <span class="muted">Ready for 1v1 &amp; Team Arena</span>
+    </div>
+
+    ${portalSubjectCards}
+
+    <div class="card span-8">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+        <h2>Question Banks by Topic</h2>
+        <button type="button" class="primary" onclick="window.newBank()">+ Create bank</button>
+      </div>
+      <details class="bank-accordion" open>
+        <summary><span>📚 Browse question banks by topic</span><small>${portalBanks.length} bank${portalBanks.length === 1 ? '' : 's'}</small></summary>
+        ${bankListHTML(portalBanks.slice(0, 12))}
+      </details>
+    </div>
+
+    <div class="card span-4">
+      <h2>Quick actions</h2>
+      <p class="muted" style="margin:8px 0 14px;font-size:13px;line-height:1.5">${quickStartText}</p>
+      <button type="button" class="primary full" style="margin-bottom:8px" onclick="window.newBank()">+ Create question bank</button>
+      <button type="button" class="primary full" style="background:linear-gradient(135deg,#d97706,#f59e0b);color:#090d16;box-shadow:0 0 18px rgba(245,158,11,0.3)" onclick="window.navigateToView('community')">⚔ Enter Game Challenge Arena</button>
+    </div>
+  </div>`;
+  const portalSelector = $('portalSelector');
+  if (portalSelector) portalSelector.onchange = () => {
+    activePortal = portalSelector.value === 'civil' ? 'civil' : 'electrical';
+    localStorage.setItem('sejane-active-portal', activePortal);
+    activeSubjectFilter = 'all';
+    activeSubtopicFilter = 'All';
+    renderDashboard();
+  };
+  renderFeatureDashboardExtras();
+}
+
+/* ============================================================
+   SEGREGATED QUESTION BANKS
+   ============================================================ */
+function bankListHTML(list) {
+  if (!list.length) {
+    return `<div class="bank-list-scroll"><div class="empty">No question banks found in this topic yet. Create one or switch topics.</div></div>`;
+  }
+  return `<div class="bank-list-scroll">${list.map(b => {
+    const isOwner = b.owner_id === user.id || isCeoAccount(user?.email, profile?.role);
+    const author = esc(b.profiles?.display_name || 'Reviewee');
+    const authorIsCeo = b.profiles?.role === 'ceo';
+    const subj = b.subject || 'EE';
+    const subtopic = b.subtopic || 'General';
+
+    return `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 0;border-bottom:1px solid rgba(56,189,248,0.15)">
+      <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">
+        ${subjectLogoSVG(subj, 'subject-logo-md')}
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:15px;display:flex;align-items:center;flex-wrap:wrap;gap:6px">
+            <span>${esc(b.title)}</span>
+            <span style="font-size:10px;padding:2px 8px;border-radius:999px;background:rgba(245,158,11,0.16);color:#fbbf24;border:1px solid rgba(245,158,11,0.4)">${esc(subtopic)}</span>
+            ${b.is_public
+              ? `<span style="font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(0,240,255,0.15);color:#00f0ff;border:1px solid rgba(0,240,255,0.4)">PUBLIC (CEO)</span>`
+              : `<span style="font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(148,163,184,0.15);color:#94a3b8">PERSONAL ACCOUNT</span>`}
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:3px">
+            <span class="mono" style="color:#e2e8f0;font-weight:600">${esc(subj)} › ${esc(subtopic)}</span> · <b>${b.questions?.length || 0} questions</b> · By ${b.owner_id === user.id ? 'You' : author}${ceoBadge(authorIsCeo)}
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="primary" style="padding:7px 12px;font-size:12px" onclick="window.practiceBank('${b.id}')">▶ Practice</button>
+        ${isOwner ? `
+          <button type="button" class="primary" style="padding:7px 12px;font-size:12px;background:linear-gradient(135deg,#059669,#10b981);color:#04110b;box-shadow:none" onclick="window.addQuestion('${b.id}')">+ Add MCQ</button>
+          <button type="button" class="primary" style="padding:7px 12px;font-size:12px;background:linear-gradient(135deg,#d97706,#f59e0b);color:#090d16;box-shadow:none" onclick="window.bulkImportModal('${b.id}')">⚡ Bulk Import</button>
+          <button type="button" class="primary" style="padding:7px 10px;font-size:12px;background:rgba(56,189,248,0.18);color:#38bdf8;box-shadow:none" onclick="window.manageBankQuestions('${b.id}')">Manage Qs</button>
+          <button type="button" class="primary" style="padding:7px 10px;font-size:12px;background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" onclick="window.editBank('${b.id}')">Edit</button>
+          <button type="button" class="chat-delete-btn" style="padding:7px 10px;font-size:12px;font-weight:700" onclick="window.deleteBank('${b.id}')">🗑 Delete</button>
+        ` : ''}
+      </div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+window.deleteBank = async id => {
+  const bank = banks.find(b => b.id === id);
+  if (!bank) return;
+  if (!confirm(`Delete "${bank.title}" and all its questions? This cannot be undone.`)) return;
+
+  if (isDemoSession || !supabase) {
+    banks = banks.filter(b => b.id !== id);
+    toast('Question bank deleted.');
+    render();
+    return;
+  }
+
+  try {
+    await supabase.from('questions').delete().eq('bank_id', id);
+    const { error } = await supabase.from('question_banks').delete().eq('id', id);
+    if (error) throw error;
+    banks = banks.filter(b => b.id !== id);
+    toast('Question bank deleted.');
+    render();
+  } catch (err) {
+    toast(`Could not delete bank: ${err.message}`);
+  }
+};
+
+window.manageBankQuestions = async id => {
+  const bank = banks.find(b => b.id === id);
+  if (!bank) return;
+  let qs = bank.questions || [];
+  if (!isDemoSession && supabase) {
+    const { data, error } = await supabase.from('questions').select('*').eq('bank_id', id).order('created_at');
+    if (error) return toast(error.message);
+    qs = data || [];
+  }
+  content.innerHTML = `<div class="card" style="max-width:820px;margin:0 auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+      <div>
+        <h2>Manage Questions — "${esc(bank.title)}"</h2>
+        <p class="muted">${qs.length} question(s) in this bank</p>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="primary" onclick="window.addQuestion('${bank.id}')">+ Add MCQ</button>
+        <button type="button" class="logout" style="width:auto" onclick="window.backBanks()">Back</button>
+      </div>
+    </div>
+    ${qs.length ? qs.map((q, idx) => `
+      <div style="padding:12px;border:1px solid var(--border-hv);border-radius:12px;margin-bottom:10px;display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:700">Q${idx + 1}. ${esc(q.question_text)}</div>
+          <div class="muted" style="margin-top:4px">Answer: <b style="color:#10b981">${esc(q.correct_answer)}</b> · ${esc(q['choice_' + (q.correct_answer || 'a').toLowerCase()] || '')}</div>
+        </div>
+        <button type="button" class="chat-delete-btn" onclick="window.deleteSingleQuestion('${bank.id}','${q.id}')">Remove</button>
+      </div>
+    `).join('') : '<div class="empty">No questions in this bank yet.</div>'}
+  </div>`;
+};
+
+window.deleteSingleQuestion = async (bankId, questionId) => {
+  if (!confirm('Remove this question from the bank?')) return;
+  if (isDemoSession || !supabase) {
+    const bank = banks.find(b => b.id === bankId);
+    if (bank) bank.questions = (bank.questions || []).filter(q => q.id !== questionId);
+    toast('Question removed.');
+    return window.manageBankQuestions(bankId);
+  }
+  const { error } = await supabase.from('questions').delete().eq('id', questionId);
+  if (error) return toast(error.message);
+  await loadBanks();
+  toast('Question removed.');
+  window.manageBankQuestions(bankId);
+};
+
+function renderBanks() {
+  const portalSubjects = PORTAL_SUBJECTS[activePortal] || PORTAL_SUBJECTS.electrical;
+  let filtered = banks.filter(b => portalSubjects.some(subject => subject.toLowerCase() === (b.subject || '').toLowerCase()));
+  if (activeSubjectFilter !== 'all') {
+    filtered = filtered.filter(b => (b.subject || '').toLowerCase() === activeSubjectFilter.toLowerCase());
+    if (activeSubtopicFilter && activeSubtopicFilter !== 'All') {
+      filtered = filtered.filter(b => (b.subtopic || 'General') === activeSubtopicFilter);
+    }
+  }
+
+  const subtopics = activeSubjectFilter !== 'all' ? (SUBJECT_SUBTOPICS[activeSubjectFilter] || []) : [];
+
+  content.innerHTML = `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+      <div>
+        <h2>Segregated Question Bank Library</h2>
+        <p class="muted">Create or remove banks anytime, and choose or type any subject and topic you want.</p>
+      </div>
+      <button type="button" class="primary" onclick="window.newBank()">+ New bank</button>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+      <button type="button" class="filter-pill ${activeSubjectFilter === 'all' ? 'active-filter' : ''}" onclick="window.subjectBanks('all')"><span>All Subjects</span></button>
+      ${portalSubjects.map(subject => `<button type="button" class="filter-pill ${activeSubjectFilter === subject ? 'active-filter' : ''}" onclick="window.subjectBanks('${subject}')">${subjectLogoSVG(subject, 'subject-logo-sm')}<span>${subject}</span></button>`).join('')}
+    </div>
+
+    ${subtopics.length ? `
+      <div class="subtopic-bar">
+        <button type="button" class="subtopic-chip ${activeSubtopicFilter === 'All' ? 'active' : ''}" onclick="window.setSubtopicFilter('All')">All ${esc(activeSubjectFilter)} Topics</button>
+        ${subtopics.map(st => `
+          <button type="button" class="subtopic-chip ${activeSubtopicFilter === st ? 'active' : ''}" onclick="window.setSubtopicFilter('${esc(st)}')">${esc(st)}</button>
+        `).join('')}
+      </div>
+    ` : ''}
+
+    <details class="bank-accordion" open>
+      <summary><span>📚 ${activeSubjectFilter === 'all' ? 'All' : activeSubjectFilter} ${activeSubtopicFilter !== 'All' ? `› ${activeSubtopicFilter}` : ''} Question Banks</span><small>${filtered.length} bank${filtered.length === 1 ? '' : 's'}</small></summary>
+      <div id="bankList">${bankListHTML(filtered)}</div>
+    </details>
+  </div>`;
+}
+
+window.subjectBanks = subject => {
+  activeSubjectFilter = subject;
+  activeSubtopicFilter = 'All';
+  currentView = 'banks';
+  document.querySelectorAll('.navitem').forEach(x => x.classList.toggle('active', x.dataset.view === 'banks'));
+  renderBanks();
+};
+
+window.setSubtopicFilter = st => {
+  activeSubtopicFilter = st;
+  renderBanks();
+};
+
+window.newBank = () => bankModal();
+window.editBank = id => bankModal(banks.find(b => b.id === id));
+
+function bankModal(bank = null) {
+  const ceo = isCeoAccount(user?.email, profile?.role);
+  const defaultSubject = bank?.subject || (activeSubjectFilter !== 'all' ? activeSubjectFilter : (PORTAL_SUBJECTS[activePortal] || PORTAL_SUBJECTS.electrical)[0]);
+  const defaultSubtopic = bank?.subtopic || (SUBJECT_SUBTOPICS[defaultSubject]?.[0] || '');
+  const defaultPublic = ceo ? (bank ? Boolean(bank.is_public) : true) : false;
+  const allPresetTopics = [...new Set(Object.values(SUBJECT_SUBTOPICS).flat())];
+  const availableSubjects = [...new Set([...PORTAL_SUBJECTS.electrical, ...PORTAL_SUBJECTS.civil, 'Pre-Board', 'Mock Exam'])];
+
+  content.innerHTML = `<div class="card" style="max-width:640px;margin:0 auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+      <h2>${bank ? 'Edit Question Bank' : 'Create Question Bank'}</h2>
+      <button type="button" class="logout" style="width:auto" onclick="window.backBanks()">Cancel</button>
+    </div>
+    <form id="bankForm">
+      <label>Bank Title
+        <input id="bankTitle" value="${esc(bank?.title || '')}" placeholder="e.g., Custom Circuit Analysis / Refresher Set" required>
+      </label>
+      <div class="two-col-grid" style="gap:12px">
+        <label>Subject (Choose or Type Any Subject)
+          <input id="bankSubject" list="subjectOptionsList" value="${esc(defaultSubject)}" placeholder="e.g. Math, ESAS, EE, or Custom" required>
+          <datalist id="subjectOptionsList">
+            ${availableSubjects.map(subject => `<option value="${subject}">`).join('')}
+          </datalist>
+        </label>
+        <label>Topic / Sub-category (Choose or Type Any Topic)
+          <input id="bankSubtopic" list="subtopicOptionsList" value="${esc(defaultSubtopic)}" placeholder="Type any topic name..." required>
+          <datalist id="subtopicOptionsList">
+            ${allPresetTopics.map(st => `<option value="${esc(st)}">`).join('')}
+          </datalist>
+        </label>
+      </div>
+      ${ceo ? `
+        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-top:6px">
+          <input type="checkbox" id="bankPublic" style="width:auto;margin:0" ${defaultPublic ? 'checked' : ''}>
+          <span>Publish to <b>Public Question Bank</b> (Visible to all reviewees &amp; Challenge Arena)</span>
+        </label>
+      ` : `
+        <div style="padding:10px 12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);font-size:12px;color:#cbd5e1;margin-top:6px">
+          🔒 <b>Personal Account Bank:</b> Saved privately to your individual account for personal practice.
+        </div>
+      `}
+      <div style="display:flex;gap:10px;margin-top:16px">
+        <button type="submit" class="primary">${bank ? 'Save Changes' : 'Create Bank'}</button>
+        <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" onclick="window.backBanks()">Back</button>
+      </div>
+    </form>
+  </div>`;
+
+  $('bankForm').onsubmit = async e => {
+    e.preventDefault();
+    const title = $('bankTitle').value.trim();
+    const subject = $('bankSubject').value.trim() || 'General';
+    const subtopic = $('bankSubtopic').value.trim() || 'General';
+    const is_public = ceo ? Boolean($('bankPublic')?.checked) : false;
+    if (!title) return;
+
+    if (isDemoSession || !supabase) {
+      if (bank) {
+        bank.title = title;
+        bank.subject = subject;
+        bank.subtopic = subtopic;
+        bank.is_public = is_public;
+        toast('Bank updated in preview mode.');
+      } else {
+        banks.unshift({
+          id: 'demo-bank-' + Date.now(),
+          owner_id: user.id,
+          title,
+          subject,
+          subtopic,
+          is_public,
+          profiles: { display_name: profile?.display_name || 'Reviewee', role: profile?.role || 'reviewee' },
+          questions: []
+        });
+        toast('Question bank created!');
+      }
+      currentView = 'banks';
+      renderBanks();
+      return;
+    }
+
+    try {
+      if (bank) {
+        const { error } = await supabase
+          .from('question_banks')
+          .update({ title, subject, subtopic, is_public })
+          .eq('id', bank.id);
+        if (error) throw error;
+        toast('Question bank updated!');
+      } else {
+        const { error } = await supabase
+          .from('question_banks')
+          .insert({ owner_id: user.id, title, subject, subtopic, is_public });
+        if (error) throw error;
+        toast('Question bank created! Add MCQs now.');
+      }
+      await loadBanks();
+      currentView = 'banks';
+      renderBanks();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+
+window.addQuestion = id => questionModal(banks.find(b => b.id === id));
+
+function questionModal(bank) {
+  if (!bank) return;
+  const ceo = isCeoAccount(user?.email, profile?.role);
+  if (bank.is_public && !ceo) {
+    toast('Only the CEO can add questions to the public question bank.');
+    return;
+  }
+
+  content.innerHTML = `<div class="card" style="max-width:720px;margin:0 auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:10px">
+        ${subjectLogoSVG(bank.subject, 'subject-logo-md')}
+        <div>
+          <h2>+ Add MCQ to "${esc(bank.title)}"</h2>
+          <small class="muted">${esc(bank.subject)} › ${esc(bank.subtopic || 'General')}</small>
+        </div>
+      </div>
+      <button type="button" class="logout" style="width:auto" onclick="window.backBanks()">Done / Back</button>
+    </div>
+    <form id="singleMcqForm">
+      <label>Question Text<textarea id="mcqQ" rows="3" placeholder="Enter question..." required></textarea></label>
+      <div class="two-col-grid" style="gap:10px">
+        <label>Choice A<input id="mcqA" required></label>
+        <label>Choice B<input id="mcqB" required></label>
+        <label>Choice C<input id="mcqC" required></label>
+        <label>Choice D<input id="mcqD" required></label>
+      </div>
+      <label>Correct Answer
+        <select id="mcqCorrect">
+          <option value="A">A</option>
+          <option value="B">B</option>
+          <option value="C">C</option>
+          <option value="D">D</option>
+        </select>
+      </label>
+      <label>Step-by-step Solution / Explanation<textarea id="mcqExp" rows="3" placeholder="Formula and solution..."></textarea></label>
+      <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap">
+        <button type="submit" class="primary">Save &amp; Add Another Question</button>
+        <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" onclick="window.backBanks()">Finish</button>
+      </div>
+    </form>
+  </div>`;
+
+  $('singleMcqForm').onsubmit = async e => {
+    e.preventDefault();
+    const payload = {
+      id: 'q-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      bank_id: bank.id,
+      question_text: $('mcqQ').value.trim(),
+      choice_a: $('mcqA').value.trim(),
+      choice_b: $('mcqB').value.trim(),
+      choice_c: $('mcqC').value.trim(),
+      choice_d: $('mcqD').value.trim(),
+      correct_answer: $('mcqCorrect').value,
+      explanation: $('mcqExp').value.trim()
+    };
+
+    if (isDemoSession || !supabase) {
+      bank.questions = bank.questions || [];
+      bank.questions.push(payload);
+      toast('Saved in preview mode! Ready for next question.');
+      $('singleMcqForm').reset();
+      return;
+    }
+
+    try {
+      const { id: _omitId, ...dbPayload } = payload;
+      const { error } = await supabase.from('questions').insert(dbPayload);
+      if (error) throw error;
+      toast('Saved! Ready for next question.');
+      $('singleMcqForm').reset();
+      await loadBanks();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+
+window.bulkImportModal = id => {
+  const bank = banks.find(b => b.id === id);
+  if (!bank) return;
+  const ceo = isCeoAccount(user?.email, profile?.role);
+  if (bank.is_public && !ceo) {
+    toast('Only the CEO can add questions to the public question bank.');
+    return;
+  }
+
+  content.innerHTML = `<div class="card" style="max-width:820px;margin:0 auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:10px">
+        ${subjectLogoSVG(bank.subject, 'subject-logo-md')}
+        <h2>⚡ Bulk Import MCQs — "${esc(bank.title)}"</h2>
+      </div>
+      <button type="button" class="logout" style="width:auto" onclick="window.backBanks()">Cancel</button>
+    </div>
+    <p style="font-size:13px;color:#94a3b8;margin-bottom:10px">
+      Paste questions (1 question per line) using this exact format:<br>
+      <code style="color:#00f0ff">Question | Choice A | Choice B | Choice C | Choice D | CorrectLetter | Explanation</code>
+    </p>
+    <textarea id="bulkText" rows="10" placeholder="What is the unit of inductance? | Farad | Henry | Ohm | Tesla | B | Inductance is measured in Henries (H)."></textarea>
+    <button type="button" class="primary full" style="margin-top:12px" id="runBulkBtn">Upload All Questions</button>
+  </div>`;
+
+  $('runBulkBtn').onclick = async () => {
+    const lines = $('bulkText').value.split('\n').map(l => l.trim()).filter(Boolean);
+    const rows = [];
+    for (const line of lines) {
+      const parts = line.split('|').map(p => p.trim());
+      if (parts.length < 6) continue;
+      const ans = parts[5].toUpperCase();
+      if (!['A', 'B', 'C', 'D'].includes(ans)) continue;
+      rows.push({
+        id: 'q-bulk-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+        bank_id: bank.id,
+        question_text: parts[0],
+        choice_a: parts[1],
+        choice_b: parts[2],
+        choice_c: parts[3],
+        choice_d: parts[4],
+        correct_answer: ans,
+        explanation: parts[6] || ''
+      });
+    }
+
+    if (!rows.length) {
+      toast('No valid lines found.');
+      return;
+    }
+
+    if (isDemoSession || !supabase) {
+      bank.questions = (bank.questions || []).concat(rows);
+      toast(`Imported ${rows.length} questions!`);
+      await window.backBanks();
+      return;
+    }
+
+    try {
+      const dbRows = rows.map(({ id: _omitId, ...rest }) => rest);
+      const { error } = await supabase.from('questions').insert(dbRows);
+      if (error) throw error;
+      toast(`Successfully uploaded ${rows.length} questions!`);
+      await loadBanks();
+      await window.backBanks();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+};
+
+function practiceStorageKey() {
+  return `sejane-active-practice-${user?.id || 'guest'}`;
+}
+
+function savePracticeSession() {
+  if (!isPracticing || !activeBank || !quizQuestions.length) return;
+  try {
+    const snapshot = JSON.stringify({
+      bankId: activeBank.id,
+      questions: quizQuestions,
+      index: quizIndex,
+      answers: quizAnswers,
+      checked: quizChecked,
+      savedAt: Date.now()
+    });
+    // sessionStorage is fast for the current tab; localStorage survives tab discard/reload.
+    sessionStorage.setItem(practiceStorageKey(), snapshot);
+    localStorage.setItem(practiceStorageKey(), snapshot);
+  } catch (_err) {}
+}
+
+function clearPracticeSession() {
+  try { sessionStorage.removeItem(practiceStorageKey()); } catch (_err) {}
+  try { localStorage.removeItem(practiceStorageKey()); } catch (_err) {}
+}
+
+function restorePracticeSession() {
+  try {
+    // Prefer the current-tab copy, then fall back to the durable copy after reload/tab discard.
+    const raw = sessionStorage.getItem(practiceStorageKey()) || localStorage.getItem(practiceStorageKey());
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    const bank = banks.find(b => b.id === saved.bankId);
+    if (!bank || !Array.isArray(saved.questions) || !saved.questions.length) {
+      clearPracticeSession();
+      return;
+    }
+    activeBank = bank;
+    quizQuestions = saved.questions;
+    quizIndex = Math.min(Math.max(Number(saved.index) || 0, 0), quizQuestions.length - 1);
+    quizAnswers = saved.answers || {};
+    quizChecked = saved.checked || {};
+    // Synchronize both stores immediately so the restored position remains durable.
+    sessionStorage.setItem(practiceStorageKey(), raw);
+    localStorage.setItem(practiceStorageKey(), raw);
+    isPracticing = true;
+    currentView = 'banks';
+  } catch (_err) {
+    clearPracticeSession();
+  }
+}
+
+window.practiceBank = async id => {
+  const b = banks.find(x => x.id === id);
+  if (!b) return;
+
+  let loadedQuestions = [];
+  if (isDemoSession || !supabase) {
+    loadedQuestions = b.questions || [];
+  } else {
+    try {
+      const { data, error } = await supabase.from('questions').select('*').eq('bank_id', id);
+      if (error) throw error;
+      loadedQuestions = data || [];
+    } catch (err) {
+      toast(err.message);
+      return;
+    }
+  }
+
+  if (!loadedQuestions.length) {
+    toast('This bank has no questions yet.');
+    return;
+  }
+
+  // Randomize the question order for every new practice session.
+  loadedQuestions = [...loadedQuestions];
+  for (let i = loadedQuestions.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [loadedQuestions[i], loadedQuestions[j]] = [loadedQuestions[j], loadedQuestions[i]];
+  }
+
+  activeBank = b;
+  quizQuestions = loadedQuestions;
+  quizIndex = 0;
+  quizAnswers = {};
+  quizChecked = {};
+  isPracticing = true;
+  window.history.pushState({ view: currentView, practice: true }, '', window.location.href);
+  savePracticeSession();
+  renderQuiz();
+};
+
+function renderQuiz() {
+  const q = quizQuestions[quizIndex];
+  if (!q) return;
+  const answered = Boolean(quizChecked[quizIndex]);
+  const selected = quizAnswers[quizIndex];
+
+  content.innerHTML = `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:12px">
+        ${subjectLogoSVG(activeBank.subject, 'subject-logo-lg')}
+        <div>
+          <span class="mono" style="color:#00f0ff;font-size:12px;font-weight:700">${esc(activeBank.subject)} › ${esc(activeBank.subtopic || 'General')} · ${esc(activeBank.title)}</span>
+          <h2 style="margin-top:4px">Practice mode</h2>
+        </div>
+      </div>
+      <button type="button" class="logout" style="width:auto" onclick="window.backBanks()">Exit practice</button>
+    </div>
+    <div style="display:flex;justify-content:space-between;margin:14px 0;font-size:13px;color:#94a3b8">
+      <span>Question ${quizIndex + 1} of ${quizQuestions.length}</span>
+      <span>${Object.keys(quizChecked).filter(k => quizChecked[k]).length} answered</span>
+    </div>
+    <div style="font-size:16px;font-weight:600;margin:14px 0;line-height:1.5">${esc(q.question_text)}</div>
+    <div id="choices" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+      ${['A', 'B', 'C', 'D'].map(l => {
+        const val = q['choice_' + l.toLowerCase()];
+        const isCorrectChoice = answered && l === q.correct_answer;
+        const isWrongChoice = answered && l === selected && selected !== q.correct_answer;
+        const border = isCorrectChoice ? '#10b981' : isWrongChoice ? '#f43f5e' : 'rgba(56,189,248,0.25)';
+        const background = isCorrectChoice ? 'rgba(16,185,129,0.16)' : isWrongChoice ? 'rgba(244,63,94,0.14)' : 'rgba(5,10,22,0.8)';
+        return `<label style="display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:10px;border:1px solid ${border};background:${background};cursor:${answered ? 'default' : 'pointer'}">
+          <input type="radio" name="choice" value="${l}" style="width:auto;margin:0" ${selected === l ? 'checked' : ''} ${answered ? 'disabled' : `onchange="window.checkAnswer('${l}')"`}>
+          <b>${l}.</b> <span>${esc(val)}</span>
+          ${isCorrectChoice ? '<strong style="margin-left:auto;color:#10b981">✓ Correct</strong>' : ''}
+          ${isWrongChoice ? '<strong style="margin-left:auto;color:#f43f5e">✗ Your answer</strong>' : ''}
+        </label>`;
+      }).join('')}
+    </div>
+    ${answered ? feedbackHTML(q, selected) : `<p class="muted" style="font-size:12px;margin:8px 0">Select an option to immediately reveal the correct answer and explanation.</p>`}
+    <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
+      <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" ${quizIndex === 0 ? 'disabled' : ''} onclick="window.quizPrev()">← Previous</button>
+      <button type="button" class="primary" onclick="window.quizNext()">${quizIndex === quizQuestions.length - 1 ? 'Finish' : 'Next question →'}</button>
+    </div>
+  </div>`;
+}
+
+function feedbackHTML(q, selected) {
+  const isCorrect = selected === q.correct_answer;
+  return `<div style="margin-top:14px;padding:14px;border-radius:12px;border:1px solid ${isCorrect ? '#10b981' : '#f43f5e'};background:${isCorrect ? 'rgba(16,185,129,0.12)' : 'rgba(244,63,94,0.12)'}">
+    <b>${isCorrect ? '✓ Correct!' : '✗ Not quite.'}</b><br>
+    Correct answer: <b>${q.correct_answer}</b> — ${esc(q['choice_' + String(q.correct_answer || '').toLowerCase()])}
+    <hr style="border-color:rgba(255,255,255,0.1);margin:8px 0">
+    <b>Explanation / Solution:</b><br>${esc(q.explanation || 'No explanation provided for this question.')}
+  </div>`;
+}
+
+window.checkAnswer = choice => {
+  if (quizChecked[quizIndex]) return;
+  const v = choice || document.querySelector('input[name=choice]:checked')?.value;
+  if (!v) return toast('Select an answer first.');
+  quizAnswers[quizIndex] = v;
+  quizChecked[quizIndex] = true;
+  savePracticeSession();
+  renderQuiz();
+};
+window.quizPrev = () => {
+  if (quizIndex > 0) {
+    quizIndex--;
+    savePracticeSession();
+    renderQuiz();
+  }
+};
+window.quizNext = () => {
+  if (quizIndex < quizQuestions.length - 1) {
+    quizIndex++;
+    savePracticeSession();
+    renderQuiz();
+  } else {
+    const correct = quizQuestions.filter((q, i) => quizAnswers[i] === q.correct_answer).length;
+    content.innerHTML = `<div class="card">
+      <h2>Practice session completed</h2>
+      <div class="mono" style="font-size:32px;font-weight:800;color:#00f0ff;margin:10px 0">${correct} / ${quizQuestions.length}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button type="button" class="primary" onclick="window.reviewAll()">Review answers</button>
+        <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" onclick="window.backBanks()">Return to banks</button>
+      </div>
+    </div>`;
+  }
+};
+window.reviewAll = () => {
+  quizIndex = 0;
+  savePracticeSession();
+  renderQuiz();
+};
+window.backBanks = async () => {
+  isPracticing = false;
+  clearPracticeSession();
+  await loadBanks();
+  navigateToView('banks');
+};
+
+/* ============================================================
+   MESSENGER-STYLE PRIVATE MESSAGES
+   - Fixed-height chat box (does not stretch screen when long)
+   - Real-time "Active now" indicator only when truly online
+   ============================================================ */
+window.openChat = id => {
+  selectedFriend = id;
+  markThreadRead(id);
+  navigateToView('chat');
+};
+
+async function renderChat() {
+  if (chatTimer) clearInterval(chatTimer);
+  const friendIds = friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id);
+  const unreadIds = unreadSenders.map(u => u.sender_id);
+  const combinedIds = [...new Set([...unreadIds, ...friendIds])];
+
+  let people = [];
+  if (isDemoSession || !supabase) {
+    people = SEED_PEOPLE.filter(p => combinedIds.includes(p.id) || p.id !== user.id);
+  } else if (combinedIds.length) {
+    const { data } = await supabase
+      .from('reviewee_directory')
+      .select('id, display_name, nickname, avatar_url, cover_url, bio, school, role')
+      .in('id', combinedIds);
+    people = data || [];
+  }
+
+  if (!selectedFriend && people.length) {
+    selectedFriend = people[0].id;
+  }
+  if (selectedFriend) {
+    markThreadRead(selectedFriend);
+  }
+
+  const activePerson = people.find(p => p.id === selectedFriend);
+  const activeOnline = activePerson ? isUserOnline(activePerson.id) : false;
+
+  content.innerHTML = `<div class="messenger-shell" id="messengerShell">
+    <aside class="messenger-sidebar">
+      <div class="messenger-sidebar-head">
+        <h2 style="font-size:18px">Chats</h2>
+        <p class="muted" style="margin-top:2px">Messenger-style direct messages</p>
+      </div>
+      <div class="messenger-thread-list">
+        ${people.map(p => {
+          const isUnread = unreadSenders.some(u => u.sender_id === p.id);
+          const isSelected = p.id === selectedFriend;
+          const online = isUserOnline(p.id);
+          return `<button type="button" class="messenger-thread-item ${isSelected ? 'active' : ''} ${isUnread ? 'unread' : ''}" onclick="window.openChat('${p.id}')">
+            <div class="messenger-avatar-wrap">
+              ${avatarHTML(p, 44)}
+              <span class="messenger-online-dot ${online ? '' : 'hidden'}" data-presence-uid="${esc(p.id)}"></span>
+            </div>
+            <div class="messenger-thread-meta">
+              <div class="messenger-thread-name">${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</div>
+              <div class="messenger-thread-preview">${isUnread ? '🔴 Sent you a new message' : (p.nickname ? `@${esc(p.nickname)}` : (online ? 'Active now' : 'Tap to message'))}</div>
+            </div>
+            ${isUnread ? `<span class="messenger-unread-dot" title="Unread message"></span>` : ''}
+          </button>`;
+        }).join('') || '<div class="muted" style="padding:12px">Add friends first to start chatting.</div>'}
+      </div>
+    </aside>
+
+    <section class="messenger-main">
+      <div class="messenger-header">
+        ${activePerson ? `
+          <div class="messenger-header-user">
+            <div class="messenger-avatar-wrap">
+              ${avatarHTML(activePerson, 42)}
+              <span class="messenger-online-dot ${activeOnline ? '' : 'hidden'}" data-presence-uid="${esc(activePerson.id)}"></span>
+            </div>
+            <div>
+              <div style="font-weight:800;font-size:15px;color:#fff">${esc(activePerson.display_name || 'Reviewee')}${ceoBadge(activePerson.role === 'ceo')}</div>
+              <div style="font-size:11.5px;color:${activeOnline ? '#22c55e' : '#94a3b8'}" data-presence-label="${esc(activePerson.id)}">
+                ${activeOnline ? '● Active now' : 'Offline'}${activePerson.nickname ? ` · @${esc(activePerson.nickname)}` : ''}
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="secondary" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-hv);background:var(--bg-panel);color:var(--cyan)" onclick="window.viewRevieweeProfile('${esc(activePerson.id)}', 'chat')">👤 View Profile</button>
+            <button type="button" class="secondary" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-hv);background:var(--bg-panel);color:var(--cyan)" onclick="window.openChatTheme()">🎨 Color</button>
+          </div>
+        ` : `<div style="font-weight:700">Select a conversation</div>`}
+      </div>
+
+      <div id="messages" class="messenger-messages"></div>
+
+      <div id="chatImgPreviewBar" class="messenger-img-preview hidden"></div>
+
+      <form id="sendForm" class="messenger-composer">
+        <label class="chat-upload" title="Send picture or image">
+          🖼️ Photo
+          <input id="chatAttachment" type="file" accept="image/*,.pdf,.doc,.docx">
+        </label>
+        <input id="messageInput" type="text" placeholder="Aa — Type a message or attach an image…" autocomplete="off" ${!selectedFriend ? 'disabled' : ''}>
+        <button type="submit" class="primary" ${!selectedFriend ? 'disabled' : ''}>Send ➤</button>
+      </form>
+    </section>
+  </div>`;
+
+  const key = `sejane-chat-theme-${user?.id}-${selectedFriend}`;
+  let cfg = {};
+  try { cfg = JSON.parse(localStorage.getItem(key) || '{}'); } catch {}
+  $('messengerShell')?.style.setProperty('--chat-accent', cfg.color || '#0084ff');
+
+  $('chatAttachment').onchange = () => {
+    const file = $('chatAttachment').files?.[0];
+    const bar = $('chatImgPreviewBar');
+    if (!file || !bar) return;
+    bar.classList.remove('hidden');
+    bar.innerHTML = `<span>📎 Ready to send: <b>${esc(file.name)}</b></span>
+      <button type="button" class="chat-delete-btn" id="clearChatFileBtn">Remove</button>`;
+    $('clearChatFileBtn').onclick = () => {
+      $('chatAttachment').value = '';
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+    };
+  };
+
+  if (selectedFriend) {
+    await loadMessages(true);
+    if (!isDemoSession && supabase) {
+      chatTimer = setInterval(() => loadMessages(false), 3500);
+    }
+  }
+
+  $('sendForm').onsubmit = async e => {
+    e.preventDefault();
+    const msg = $('messageInput').value.trim();
+    const file = $('chatAttachment').files?.[0] || null;
+    if (!selectedFriend || (!msg && !file)) return;
+
+    if (isDemoSession || !supabase) {
+      demoMessages.push({
+        id: 'm-' + Date.now(),
+        sender_id: user.id,
+        receiver_id: selectedFriend,
+        body: msg,
+        created_at: new Date().toISOString(),
+        attachment_name: file?.name || '',
+        attachment_type: file?.type || '',
+        attachment_url: file ? URL.createObjectURL(file) : ''
+      });
+      $('messageInput').value = '';
+      $('chatAttachment').value = '';
+      $('chatImgPreviewBar').classList.add('hidden');
+      loadMessages(true);
+      return;
+    }
+
+    let attachment_url = null, attachment_name = null, attachment_type = null, attachment_size = null;
+    if (file) {
+      const safeName = (file.name || 'image').replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = `${user.id}/private/${selectedFriend}/${Date.now()}-${safeName}`;
+      const { error: up } = await supabase.storage
+        .from('chat-files')
+        .upload(path, file, { upsert: false, contentType: file.type || 'application/octet-stream' });
+      if (up) return toast(`Image upload failed: ${up.message}`);
+
+      const { data: url } = supabase.storage.from('chat-files').getPublicUrl(path);
+      attachment_url = url?.publicUrl || null;
+      attachment_name = file.name;
+      attachment_type = file.type || 'image/png';
+      attachment_size = file.size;
+    }
+
+    const { error } = await supabase.from('messages').insert({
+      sender_id: user.id,
+      receiver_id: selectedFriend,
+      body: msg || (file ? '📷 Sent an image' : ''),
+      attachment_url,
+      attachment_name,
+      attachment_type,
+      attachment_size
+    });
+
+    if (error) return toast(error.message);
+    $('messageInput').value = '';
+    $('chatAttachment').value = '';
+    $('chatImgPreviewBar').classList.add('hidden');
+    loadMessages(true);
+  };
+}
+
+window.openChatTheme = () => {
+  const key = `sejane-chat-theme-${user?.id}-${selectedFriend}`;
+  let cfg = {};
+  try { cfg = JSON.parse(localStorage.getItem(key) || '{}'); } catch {}
+  const colors = ['#0084ff', '#00f0ff', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+  const choice = prompt('Choose Messenger bubble color:\n1 Messenger Blue\n2 Cyan\n3 Emerald\n4 Amber\n5 Pink\n6 Violet', '1');
+  const c = colors[(Number(choice) || 1) - 1] || colors[0];
+  localStorage.setItem(key, JSON.stringify({ ...cfg, color: c }));
+  $('messengerShell')?.style.setProperty('--chat-accent', c);
+};
+
+async function loadMessages(forceScroll = false) {
+  if (!selectedFriend || !$('messages')) return;
+  const box = $('messages');
+  const prevScrollTop = box.scrollTop;
+  const prevScrollHeight = box.scrollHeight;
+  const wasNearBottom = prevScrollHeight - prevScrollTop - box.clientHeight < 90;
+
+  let thread = [];
+  let reactions = [];
+  let profilesMap = new Map();
+
+  if (isDemoSession || !supabase) {
+    thread = demoMessages.filter(m =>
+      (m.sender_id === user.id && m.receiver_id === selectedFriend) ||
+      (m.sender_id === selectedFriend && m.receiver_id === user.id)
+    );
+    reactions = demoPrivateReactions;
+    const friendProf = SEED_PEOPLE.find(p => p.id === selectedFriend) || { display_name: 'Friend' };
+    profilesMap.set(selectedFriend, friendProf);
+    profilesMap.set(user.id, profile || { display_name: 'You' });
+  } else {
+    try {
+      const { data, error } = await supabase
+        .from('messages')
+        .select('*')
+        .or(`and(sender_id.eq.${user.id},receiver_id.eq.${selectedFriend}),and(sender_id.eq.${selectedFriend},receiver_id.eq.${user.id})`)
+        .order('created_at')
+        .limit(100);
+      if (error) { toast(error.message); return; }
+      thread = data || [];
+      const messageIds = thread.map(m => m.id);
+      const ids = [...new Set(thread.map(x => x.sender_id))];
+      if (ids.length) {
+        const { data: ps } = await supabase.from('profiles').select('id, display_name, avatar_url, role').in('id', ids);
+        profilesMap = new Map((ps || []).map(p => [p.id, p]));
+      }
+      if (messageIds.length) {
+        const { data: rs, error: reactionError } = await supabase
+          .from('message_reactions').select('message_id,user_id,emoji').in('message_id', messageIds);
+        if (!reactionError) reactions = rs || [];
+      }
+      markThreadRead(selectedFriend);
+    } catch (err) { toast(err.message); return; }
+  }
+
+  const nextHtml = thread.map(m => renderMessengerBubble(
+    m,
+    profilesMap.get(m.sender_id) || (m.sender_id === user.id ? profile : { display_name: 'Reviewee' }),
+    reactions.filter(r => r.message_id === m.id)
+  )).join('');
+
+  if (box.innerHTML !== nextHtml) {
+    box.innerHTML = nextHtml;
+    if (forceScroll || wasNearBottom) {
+      box.scrollTop = box.scrollHeight;
+    } else {
+      box.scrollTop = prevScrollTop;
+    }
+  } else if (forceScroll) {
+    box.scrollTop = box.scrollHeight;
+  }
+
+  box.onclick = async e => {
+    const btn = e.target.closest('.private-message-reaction[data-msg-id]');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    await togglePrivateMessageReaction(btn.dataset.msgId, btn.dataset.emoji);
+  };
+}
+
+async function togglePrivateMessageReaction(messageId, emoji) {
+  if (isDemoSession || !supabase) {
+    const idx = demoPrivateReactions.findIndex(r => r.message_id === messageId && r.user_id === user.id && r.emoji === emoji);
+    if (idx >= 0) demoPrivateReactions.splice(idx, 1);
+    else demoPrivateReactions.push({ message_id: messageId, user_id: user.id, emoji });
+    await loadMessages();
+    return;
+  }
+  try {
+    const { data: existing, error: findError } = await supabase.from('message_reactions')
+      .select('id').eq('message_id', messageId).eq('user_id', user.id).eq('emoji', emoji).maybeSingle();
+    if (findError) throw findError;
+    if (existing) {
+      const { error } = await supabase.from('message_reactions').delete().eq('id', existing.id);
+      if (error) throw error;
+    } else {
+      const { error } = await supabase.from('message_reactions').insert({ message_id: messageId, user_id: user.id, emoji });
+      if (error) throw error;
+    }
+    await loadMessages();
+  } catch (err) { toast(`Reaction not saved: ${err.message}`); }
+}
+
+function renderMessengerBubble(m, p, reactions = []) {
+  const mine = m.sender_id === user.id;
+  const isImage = (m.attachment_type || '').startsWith('image/') || /\.(png|jpg|jpeg|webp|gif)$/i.test(m.attachment_url || '');
+  const attachment = m.attachment_url
+    ? (isImage
+        ? `<img class="chat-attachment-image" src="${esc(m.attachment_url)}" alt="Shared image" loading="lazy">`
+        : `<a class="file-chip" href="${esc(m.attachment_url)}" target="_blank" rel="noopener">📎 ${esc(m.attachment_name || 'Download file')}</a>`)
+    : '';
+  const reactionBar = ['👍','❤️','😂','🔥','👏'].map(emoji => {
+    const group = reactions.filter(r => r.emoji === emoji);
+    const selected = group.some(r => r.user_id === user.id);
+    return `<button type="button" class="message-reaction private-message-reaction ${selected ? 'selected' : ''}" data-msg-id="${esc(m.id)}" data-emoji="${emoji}" aria-label="React ${emoji}">${emoji} <span>${group.length || ''}</span></button>`;
+  }).join('');
+
+  return `<div class="msg-row ${mine ? 'mine' : ''}">
+    ${!mine ? avatarHTML(p, 32) : ''}
+    <div>
+      ${!mine ? `<div style="font-size:11px;color:#94a3b8;margin:0 0 3px 6px">${esc(p.display_name || 'Reviewee')}</div>` : ''}
+      <div class="msg-bubble-fb">
+        ${m.body && m.body !== '📷 Sent an image' ? `<div>${esc(m.body)}</div>` : ''}
+        ${attachment}
+      </div>
+      <div class="message-reactions" style="margin-top:4px">${reactionBar}</div>
+      <div style="font-size:10px;color:#64748b;margin-top:3px;text-align:${mine ? 'right' : 'left'}">
+        ${new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ============================================================
+   COMMUNITY WALL — STATUS POSTS, COMMENTS & REACTIONS
+   ============================================================ */
+let demoWallPosts = [];
+let demoWallComments = [];
+let demoWallReactions = [];
+
+async function renderCommunityWall() {
+  content.innerHTML = `<div class="feature-page">
+    <section class="card" style="max-width:900px;margin:0 auto 16px">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">${avatarHTML(profile,44)}<div><h2 style="margin:0">Community Wall</h2><p class="muted">Share your review journey, milestones, questions and study updates.</p></div></div>
+      <form id="wallPostForm">
+        <label for="wallPostText">What's on your mind?</label>
+        <textarea id="wallPostText" rows="3" maxlength="3000" placeholder="Write a status update…" required></textarea>
+        <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="primary" type="submit">✍️ Publish Post</button></div>
+      </form>
+    </section>
+    <section id="wallFeed" style="max-width:900px;margin:0 auto">Loading community posts…</section>
+  </div>`;
+  $('wallPostForm').onsubmit = createWallPost;
+  await loadCommunityWall();
+}
+
+async function createWallPost(e) {
+  e.preventDefault();
+  const body = $('wallPostText')?.value.trim();
+  if (!body) return;
+  if (isDemoSession || !supabase) {
+    demoWallPosts.unshift({ id: `demo-wall-${Date.now()}`, author_id: user.id, body, created_at: new Date().toISOString(), profiles: profile });
+    $('wallPostText').value = '';
+    return loadCommunityWall();
+  }
+  const { error } = await supabase.from('wall_posts').insert({ author_id: user.id, body });
+  if (error) return toast(`Post could not be published: ${error.message}`);
+  $('wallPostText').value = '';
+  toast('Your post is now on the Community Wall.');
+  await loadCommunityWall();
+}
+
+async function loadCommunityWall() {
+  const feed = $('wallFeed');
+  if (!feed) return;
+  let posts = [], comments = [], reactions = [];
+  if (isDemoSession || !supabase) {
+    posts = demoWallPosts; comments = demoWallComments; reactions = demoWallReactions;
+  } else {
+    const { data, error } = await supabase.from('wall_posts')
+      .select('id,author_id,body,created_at,profiles:profiles!wall_posts_author_id_fkey(id,display_name,avatar_url,role)')
+      .order('created_at', { ascending: false }).limit(100);
+    if (error) { feed.innerHTML = `<div class="card muted">${esc(error.message)}<br>Run the Community Wall SQL migration to enable posts.</div>`; return; }
+    posts = data || [];
+    const ids = posts.map(p => p.id);
+    if (ids.length) {
+      const [c, r] = await Promise.all([
+        supabase.from('wall_comments').select('id,post_id,author_id,body,created_at,profiles:profiles!wall_comments_author_id_fkey(display_name,avatar_url,role)').in('post_id', ids).order('created_at'),
+        supabase.from('wall_reactions').select('post_id,user_id,emoji').in('post_id', ids)
+      ]);
+      if (!c.error) comments = c.data || [];
+      if (!r.error) reactions = r.data || [];
+    }
+  }
+  feed.innerHTML = posts.map(post => {
+    const mine = post.author_id === user.id;
+    const postComments = comments.filter(c => c.post_id === post.id);
+    const postReactions = reactions.filter(r => r.post_id === post.id);
+    const reactionButtons = ['👍','❤️','😂','🔥','👏'].map(emoji => {
+      const group = postReactions.filter(r => r.emoji === emoji);
+      const selected = group.some(r => r.user_id === user.id);
+      return `<button type="button" class="message-reaction ${selected ? 'selected' : ''}" data-wall-react="${esc(post.id)}" data-emoji="${emoji}">${emoji} <span>${group.length || ''}</span></button>`;
+    }).join('');
+    return `<article class="card" style="margin:0 0 14px">
+      <div style="display:flex;align-items:center;gap:10px">${avatarHTML(post.profiles || (mine ? profile : null),38)}<div style="min-width:0;flex:1"><b>${esc(post.profiles?.display_name || profile?.display_name || 'Reviewee')}</b>${ceoBadge(post.profiles?.role === 'ceo')}<small class="muted" style="display:block">${new Date(post.created_at).toLocaleString()}</small></div>${mine ? `<button type="button" class="secondary" data-wall-delete="${esc(post.id)}" style="padding:6px 10px">Delete</button>` : ''}</div>
+      <p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0">${esc(post.body)}</p>
+      <div class="message-reactions" style="margin-bottom:12px">${reactionButtons}</div>
+      <div style="border-top:1px solid var(--border-hv);padding-top:10px">
+        ${postComments.map(c => `<div style="display:flex;gap:8px;margin:8px 0;align-items:flex-start">${avatarHTML(c.profiles,28)}<div style="background:var(--bg-panel);border-radius:12px;padding:8px 11px;min-width:0"><b>${esc(c.profiles?.display_name || 'Reviewee')}</b><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(c.body)}</div><small class="muted">${new Date(c.created_at).toLocaleString()}</small></div></div>`).join('')}
+        <form data-wall-comment-form="${esc(post.id)}" style="display:flex;gap:8px;margin-top:10px"><input name="comment" maxlength="1000" placeholder="Write a comment…" required style="min-width:0;flex:1"><button class="secondary" type="submit">Comment</button></form>
+      </div>
+    </article>`;
+  }).join('') || '<div class="card muted">No posts yet. Be the first to share an update!</div>';
+
+  feed.onclick = async e => {
+    const react = e.target.closest('[data-wall-react]');
+    if (react) return toggleWallReaction(react.dataset.wallReact, react.dataset.emoji);
+    const del = e.target.closest('[data-wall-delete]');
+    if (del && confirm('Delete this post? Its comments and reactions will also be removed.')) await deleteWallPost(del.dataset.wallDelete);
+  };
+  feed.onsubmit = async e => {
+    const form = e.target.closest('[data-wall-comment-form]');
+    if (!form) return;
+    e.preventDefault();
+    const body = new FormData(form).get('comment')?.toString().trim();
+    if (!body) return;
+    const postId = form.dataset.wallCommentForm;
+    if (isDemoSession || !supabase) demoWallComments.push({ id: `demo-comment-${Date.now()}`, post_id: postId, author_id: user.id, body, created_at: new Date().toISOString(), profiles: profile });
+    else {
+      const { error } = await supabase.from('wall_comments').insert({ post_id: postId, author_id: user.id, body });
+      if (error) return toast(`Comment could not be saved: ${error.message}`);
+    }
+    await loadCommunityWall();
+  };
+}
+
+async function toggleWallReaction(postId, emoji) {
+  if (isDemoSession || !supabase) {
+    const i = demoWallReactions.findIndex(r => r.post_id === postId && r.user_id === user.id && r.emoji === emoji);
+    if (i >= 0) demoWallReactions.splice(i, 1); else demoWallReactions.push({ post_id: postId, user_id: user.id, emoji });
+    return loadCommunityWall();
+  }
+  const { data: existing, error: findError } = await supabase.from('wall_reactions').select('post_id').eq('post_id', postId).eq('user_id', user.id).eq('emoji', emoji).maybeSingle();
+  if (findError) return toast(findError.message);
+  if (existing) {
+    const { error } = await supabase.from('wall_reactions').delete().eq('post_id', postId).eq('user_id', user.id).eq('emoji', emoji);
+    if (error) return toast(error.message);
+  } else {
+    const { error } = await supabase.from('wall_reactions').insert({ post_id: postId, user_id: user.id, emoji });
+    if (error) return toast(error.message);
+  }
+  await loadCommunityWall();
+}
+
+async function deleteWallPost(postId) {
+  if (isDemoSession || !supabase) demoWallPosts = demoWallPosts.filter(p => p.id !== postId);
+  else {
+    const { error } = await supabase.from('wall_posts').delete().eq('id', postId).eq('author_id', user.id);
+    if (error) return toast(error.message);
+  }
+  await loadCommunityWall();
+}
+
+/* ============================================================
+   COMMUNITY LIVE CHAT & GAME CHALLENGE ARENA
+   ============================================================ */
+function renderCommunity() {
+  content.innerHTML = `<div class="feature-page">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+        <div>
+          <div class="feature-card-title" style="margin-bottom:4px">COMMUNITY CHANNEL LIVE CHAT</div>
+          <h2>💬 Community Chat</h2>
+          <p class="muted" style="margin-top:2px">Share study tips, formulas, photos, and click reactions on any message.</p>
+        </div>
+        <button type="button" class="primary" style="background:linear-gradient(135deg,#d97706,#f59e0b);color:#090d16" onclick="window.navigateToView('games')">📝 Open Quiz Challenges →</button>
+      </div>
+      <div id="communityChatFeed" class="community-chat-feed" style="height:430px">Loading chat…</div>
+      <form id="communityChatForm" class="community-chat-form">
+        <input id="communityChatInput" maxlength="4000" placeholder="Message the community channel…" autocomplete="off">
+        <label class="chat-upload">🖼️ Photo/File<input id="communityChatFile" type="file" accept="image/*,.pdf,.doc,.docx"></label>
+        <button class="primary" type="submit">Send</button>
+      </form>
+    </div>
+  </div>`;
+
+  $('communityChatForm').onsubmit = sendCommunityChat;
+  loadCommunityChat(true);
+}
+
+function renderTeamRosterChips() {
+  const box = $('teamRosterDisplay');
+  if (!box) return;
+  box.innerHTML = selectedTeamMembers.map((m, idx) => `
+    <span class="team-member-chip">
+      <span>🛡️ ${esc(m.display_name)}</span>
+      ${idx > 0 ? `<button type="button" style="border:0;background:transparent;color:#fca5a5;font-weight:900;cursor:pointer" onclick="window.removeTeammate('${m.id}')">×</button>` : '<small>(Captain)</small>'}
+    </span>
+  `).join('');
+}
+
+window.removeTeammate = id => {
+  selectedTeamMembers = selectedTeamMembers.filter(m => m.id !== id);
+  renderTeamRosterChips();
+};
+
+async function loadCommunityChat(forceScroll = false) {
+  const el = $('communityChatFeed');
+  if (!el) return;
+  const prevScrollTop = el.scrollTop;
+  const wasNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+
+  let messages = [];
+  let reactions = [];
+
+  if (isDemoSession || !supabase) {
+    messages = demoCommunityMessages;
+    reactions = demoCommunityReactions;
+  } else {
+    const { data, error } = await supabase
+      .from('community_messages')
+      .select('*, profiles(display_name, avatar_url, role)')
+      .order('created_at', { ascending: true })
+      .limit(150);
+    if (error) {
+      el.innerHTML = `<div class="muted">${esc(error.message)}</div>`;
+      return;
+    }
+    messages = data || [];
+    const ids = messages.map(m => m.id);
+    if (ids.length) {
+      const rr = await supabase
+        .from('community_message_reactions')
+        .select('message_id, user_id, emoji')
+        .in('message_id', ids);
+      if (!rr.error) reactions = rr.data || [];
+    }
+  }
+
+  el.innerHTML = messages.map(m => {
+    const mine = m.sender_id === user.id;
+    const msgReacts = reactions.filter(r => r.message_id === m.id);
+    const reactionBar = ['👍', '❤️', '😂', '🔥', '👏'].map(emoji => {
+      const group = msgReacts.filter(r => (r.emoji || r.reaction) === emoji);
+      const selected = group.some(r => r.user_id === user.id);
+      return `<button type="button" class="message-reaction ${selected ? 'selected' : ''}" data-msg-id="${esc(m.id)}" data-emoji="${emoji}">
+        ${emoji} <span>${group.length || ''}</span>
+      </button>`;
+    }).join('');
+
+    const attachment = m.attachment_url
+      ? ((m.attachment_type || '').startsWith('image/')
+          ? `<img class="chat-attachment-image" src="${esc(m.attachment_url)}" alt="attachment" loading="lazy">`
+          : `<a class="file-chip" href="${esc(m.attachment_url)}" target="_blank" rel="noopener">📎 ${esc(m.attachment_name || 'Download')}</a>`)
+      : '';
+
+    return `<div class="chat-message ${mine ? 'mine' : ''}">
+      <div class="chat-avatar">${avatarHTML(m.profiles, 32)}</div>
+      <div style="min-width:0;max-width:82%">
+        <div class="chat-name">${esc(m.profiles?.display_name || 'Member')}${ceoBadge(m.profiles?.role === 'ceo')}</div>
+        <div class="chat-bubble">
+          ${esc(m.body || '')}
+          ${attachment ? `<div class="chat-attachment">${attachment}</div>` : ''}
+        </div>
+        <div class="message-reactions">${reactionBar}</div>
+        <small>${new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>
+      </div>
+    </div>`;
+  }).join('') || '<div class="muted">No messages yet. Start the conversation!</div>';
+
+  el.onclick = async e => {
+    const btn = e.target.closest('.message-reaction[data-msg-id]');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const messageId = btn.dataset.msgId;
+    const reaction = btn.dataset.emoji;
+    await toggleCommunityReaction(messageId, reaction);
+  };
+
+  if (forceScroll || wasNearBottom) {
+    el.scrollTop = el.scrollHeight;
+  } else {
+    el.scrollTop = prevScrollTop;
+  }
+}
+
+async function toggleCommunityReaction(messageId, reaction) {
+  if (isDemoSession || !supabase) {
+    const idx = demoCommunityReactions.findIndex(
+      r => r.message_id === messageId && r.user_id === user.id && (r.emoji || r.reaction) === reaction
+    );
+    if (idx >= 0) demoCommunityReactions.splice(idx, 1);
+    else demoCommunityReactions.push({ message_id: messageId, user_id: user.id, emoji: reaction });
+    loadCommunityChat();
+    return;
+  }
+
+  try {
+    const { data: existing } = await supabase
+      .from('community_message_reactions')
+      .select('message_id')
+      .eq('message_id', messageId)
+      .eq('user_id', user.id)
+      .eq('emoji', reaction)
+      .maybeSingle();
+
+    if (existing) {
+      await supabase
+        .from('community_message_reactions')
+        .delete()
+        .eq('message_id', messageId)
+        .eq('user_id', user.id)
+        .eq('emoji', reaction);
+    } else {
+      await supabase
+        .from('community_message_reactions')
+        .insert({ message_id: messageId, user_id: user.id, emoji: reaction });
+    }
+    loadCommunityChat();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function sendCommunityChat(e) {
+  e.preventDefault();
+  const body = $('communityChatInput')?.value.trim() || '';
+  const file = $('communityChatFile')?.files?.[0] || null;
+  if (!body && !file) return;
+
+  if (isDemoSession || !supabase) {
+    demoCommunityMessages.push({
+      id: 'cm-' + Date.now(),
+      sender_id: user.id,
+      body,
+      created_at: new Date().toISOString(),
+      attachment_url: file ? URL.createObjectURL(file) : '',
+      attachment_name: file?.name || '',
+      attachment_type: file?.type || '',
+      profiles: profile
+    });
+    $('communityChatInput').value = '';
+    $('communityChatFile').value = '';
+    loadCommunityChat(true);
+    return;
+  }
+
+  let attachment_url = null, attachment_name = null, attachment_type = null, attachment_size = null;
+  if (file) {
+    const safe = (file.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const path = `${user.id}/community-chat/${Date.now()}-${safe}`;
+    const { error } = await supabase.storage.from('community-files').upload(path, file, { upsert: false, contentType: file.type });
+    if (error) return toast(error.message);
+    const { data: url } = supabase.storage.from('community-files').getPublicUrl(path);
+    attachment_url = url.publicUrl;
+    attachment_name = file.name;
+    attachment_type = file.type;
+    attachment_size = file.size;
+  }
+
+  const { error } = await supabase.from('community_messages').insert({
+    sender_id: user.id,
+    body,
+    attachment_url,
+    attachment_name,
+    attachment_type,
+    attachment_size
+  });
+  if (error) return toast(error.message);
+  $('communityChatInput').value = '';
+  $('communityChatFile').value = '';
+  loadCommunityChat(true);
+}
+
+
+/* ============================================================
+   1v1 CHESS ARENA ENGINE (REAL CHESS RULES + DUAL CHESS CLOCKS)
+   ============================================================ */
+let chessState = null;
+let chessClockInterval = null;
+
+const CHESS_UNICODE = {
+  wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
+  bK: '♚', bQ: '♛', bR: '♜', bB: '♝', bN: '♞', bP: '♟'
+};
+
+function createInitialChessBoard() {
+  return [
+    ['bR','bN','bB','bQ','bK','bB','bN','bR'],
+    ['bP','bP','bP','bP','bP','bP','bP','bP'],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    ['wP','wP','wP','wP','wP','wP','wP','wP'],
+    ['wR','wN','wB','wQ','wK','wB','wN','wR']
+  ];
+}
+
+function formatChessClock(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function inBounds(r, c) { return r >= 0 && r < 8 && c >= 0 && c < 8; }
+
+function rawMovesForPiece(board, r, c, epTarget, castling) {
+  const p = board[r][c];
+  if (!p) return [];
+  const color = p[0];
+  const type = p[1];
+  const opp = color === 'w' ? 'b' : 'w';
+  const moves = [];
+
+  const slide = dirs => {
+    for (const [dr, dc] of dirs) {
+      let nr = r + dr, nc = c + dc;
+      while (inBounds(nr, nc)) {
+        const target = board[nr][nc];
+        if (!target) {
+          moves.push({ to: [nr, nc] });
+        } else {
+          if (target[0] === opp) moves.push({ to: [nr, nc] });
+          break;
+        }
+        nr += dr; nc += dc;
+      }
+    }
+  };
+
+  if (type === 'P') {
+    const dir = color === 'w' ? -1 : 1;
+    const startRow = color === 'w' ? 6 : 1;
+    if (inBounds(r + dir, c) && !board[r + dir][c]) {
+      moves.push({ to: [r + dir, c] });
+      if (r === startRow && !board[r + 2 * dir][c]) {
+        moves.push({ to: [r + 2 * dir, c], doublePawn: true });
+      }
+    }
+    for (const dc of [-1, 1]) {
+      const nr = r + dir, nc = c + dc;
+      if (!inBounds(nr, nc)) continue;
+      if (board[nr][nc] && board[nr][nc][0] === opp) {
+        moves.push({ to: [nr, nc] });
+      } else if (epTarget && epTarget[0] === nr && epTarget[1] === nc) {
+        moves.push({ to: [nr, nc], enPassant: true });
+      }
+    }
+  } else if (type === 'N') {
+    for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+      const nr = r + dr, nc = c + dc;
+      if (inBounds(nr, nc) && (!board[nr][nc] || board[nr][nc][0] === opp)) moves.push({ to: [nr, nc] });
+    }
+  } else if (type === 'B') {
+    slide([[-1,-1],[-1,1],[1,-1],[1,1]]);
+  } else if (type === 'R') {
+    slide([[-1,0],[1,0],[0,-1],[0,1]]);
+  } else if (type === 'Q') {
+    slide([[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]]);
+  } else if (type === 'K') {
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (!dr && !dc) continue;
+        const nr = r + dr, nc = c + dc;
+        if (inBounds(nr, nc) && (!board[nr][nc] || board[nr][nc][0] === opp)) moves.push({ to: [nr, nc] });
+      }
+    }
+    if (castling) {
+      const row = color === 'w' ? 7 : 0;
+      if (r === row && c === 4) {
+        if (castling[color + 'K'] && !board[row][5] && !board[row][6] && board[row][7] === color + 'R') {
+          moves.push({ to: [row, 6], castle: 'K' });
+        }
+        if (castling[color + 'Q'] && !board[row][3] && !board[row][2] && !board[row][1] && board[row][0] === color + 'R') {
+          moves.push({ to: [row, 2], castle: 'Q' });
+        }
+      }
+    }
+  }
+  return moves;
+}
+
+function isKingInCheck(board, color) {
+  let kr = -1, kc = -1;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (board[r][c] === color + 'K') { kr = r; kc = c; }
+    }
+  }
+  const opp = color === 'w' ? 'b' : 'w';
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (board[r][c]?.[0] === opp) {
+        const attacks = rawMovesForPiece(board, r, c, null, null);
+        if (attacks.some(m => m.to[0] === kr && m.to[1] === kc)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function applyChessMove(board, from, move) {
+  const next = board.map(row => [...row]);
+  const [fr, fc] = from;
+  const [tr, tc] = move.to;
+  const piece = next[fr][fc];
+  next[tr][tc] = piece;
+  next[fr][fc] = null;
+  if (move.enPassant) next[fr][tc] = null;
+  if (move.castle === 'K') { next[tr][5] = next[tr][7]; next[tr][7] = null; }
+  if (move.castle === 'Q') { next[tr][3] = next[tr][0]; next[tr][0] = null; }
+  if (piece === 'wP' && tr === 0) next[tr][tc] = 'wQ';
+  if (piece === 'bP' && tr === 7) next[tr][tc] = 'bQ';
+  return next;
+}
+
+function legalMovesForSquare(state, r, c) {
+  const piece = state.board[r][c];
+  if (!piece || piece[0] !== state.turn) return [];
+  const raw = rawMovesForPiece(state.board, r, c, state.epTarget, state.castling);
+  return raw.filter(m => {
+    if (m.castle) {
+      if (isKingInCheck(state.board, state.turn)) return false;
+      const stepCol = m.castle === 'K' ? 5 : 3;
+      const midBoard = applyChessMove(state.board, [r, c], { to: [r, stepCol] });
+      if (isKingInCheck(midBoard, state.turn)) return false;
+    }
+    const after = applyChessMove(state.board, [r, c], m);
+    return !isKingInCheck(after, state.turn);
+  });
+}
+
+function hasAnyLegalMove(state, color) {
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (state.board[r][c]?.[0] === color) {
+        const temp = { ...state, turn: color };
+        if (legalMovesForSquare(temp, r, c).length > 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
+window.startChessChallenge = () => {
+  const oppId = $('chessOpponent')?.value;
+  const vsBot = !oppId || oppId === 'bot';
+  const oppObj = vsBot
+    ? { id: 'bot', display_name: 'Substation Chess Bot (AI)' }
+    : (allPeople.find(p => p.id === oppId) || SEED_PEOPLE.find(p => p.id === oppId) || { id: oppId, display_name: 'Opponent' });
+
+  const baseSeconds = Number($('chessTimeControl')?.value || 300);
+  const increment = Number($('chessIncrement')?.value || 2);
+
+  if (chessClockInterval) clearInterval(chessClockInterval);
+  chessState = {
+    whiteName: profile?.display_name || 'You',
+    blackName: oppObj.display_name,
+    vsBot,
+    board: createInitialChessBoard(),
+    turn: 'w',
+    selected: null,
+    legalTargets: [],
+    whiteTime: baseSeconds,
+    blackTime: baseSeconds,
+    increment,
+    epTarget: null,
+    castling: { wK: true, wQ: true, bK: true, bQ: true },
+    moves: [],
+    capturedByW: [],
+    capturedByB: [],
+    statusText: 'White to move'
+  };
+
+  renderChessArena();
+  chessClockInterval = setInterval(() => {
+    if (!chessState || chessState.gameOver) return;
+    if (chessState.turn === 'w') {
+      chessState.whiteTime -= 1;
+      if (chessState.whiteTime <= 0) {
+        chessState.whiteTime = 0;
+        chessState.gameOver = true;
+        chessState.statusText = `⏱ Time out! ${chessState.blackName} wins on time.`;
+      }
+    } else {
+      chessState.blackTime -= 1;
+      if (chessState.blackTime <= 0) {
+        chessState.blackTime = 0;
+        chessState.gameOver = true;
+        chessState.statusText = `⏱ Time out! ${chessState.whiteName} wins on time.`;
+      }
+    }
+    const wEl = $('chessWhiteClock');
+    const bEl = $('chessBlackClock');
+    if (wEl) wEl.textContent = formatChessClock(chessState.whiteTime);
+    if (bEl) bEl.textContent = formatChessClock(chessState.blackTime);
+    if (chessState.gameOver) {
+      clearInterval(chessClockInterval);
+      renderChessArena();
+    }
+  }, 1000);
+};
+
+function renderChessArena() {
+  const host = $('chessArenaContainer');
+  if (!host || !chessState) return;
+  const s = chessState;
+  const legalSet = new Set(s.legalTargets.map(m => `${m.to[0]},${m.to[1]}`));
+
+  host.innerHTML = `<div class="chess-match-box">
+    <div class="chess-player-bar ${s.turn === 'b' && !s.gameOver ? 'active-turn' : ''}">
+      <div><b>♚ ${esc(s.blackName)} (Black)</b><div class="muted">${s.capturedByB.map(p => CHESS_UNICODE[p]).join(' ')}</div></div>
+      <div id="chessBlackClock" class="chess-clock">${formatChessClock(s.blackTime)}</div>
+    </div>
+
+    <div class="chess-board" role="grid" aria-label="1v1 Chess Board">
+      ${s.board.map((row, r) => row.map((piece, c) => {
+        const dark = (r + c) % 2 === 1;
+        const isSel = s.selected && s.selected[0] === r && s.selected[1] === c;
+        const isTarget = legalSet.has(`${r},${c}`);
+        return `<button type="button" class="chess-sq ${dark ? 'dark' : 'light'} ${isSel ? 'selected' : ''} ${isTarget ? 'target' : ''}" onclick="window.onChessSquareClick(${r},${c})">
+          ${piece ? `<span class="chess-piece ${piece[0] === 'w' ? 'white-p' : 'black-p'}">${CHESS_UNICODE[piece]}</span>` : (isTarget ? '<span class="chess-dot"></span>' : '')}
+        </button>`;
+      }).join('')).join('')}
+    </div>
+
+    <div class="chess-player-bar ${s.turn === 'w' && !s.gameOver ? 'active-turn' : ''}">
+      <div><b>♔ ${esc(s.whiteName)} (White)</b><div class="muted">${s.capturedByW.map(p => CHESS_UNICODE[p]).join(' ')}</div></div>
+      <div id="chessWhiteClock" class="chess-clock">${formatChessClock(s.whiteTime)}</div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px">
+      <span class="mono" style="color:var(--cyan);font-weight:700">${esc(s.statusText)}</span>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="secondary" style="padding:6px 12px;border-radius:8px" onclick="window.resignChessMatch()">🏳 Resign</button>
+        <button type="button" class="primary" style="padding:6px 12px" onclick="window.startChessChallenge()">↻ New Game</button>
+      </div>
+    </div>
+    ${s.moves.length ? `<div class="muted" style="margin-top:8px;max-height:60px;overflow:auto">Moves: ${esc(s.moves.join(' · '))}</div>` : ''}
+  </div>`;
+}
+
+window.resignChessMatch = () => {
+  if (!chessState || chessState.gameOver) return;
+  chessState.gameOver = true;
+  clearInterval(chessClockInterval);
+  chessState.statusText = `🏳 ${chessState.turn === 'w' ? chessState.whiteName : chessState.blackName} resigned.`;
+  renderChessArena();
+};
+
+window.onChessSquareClick = (r, c) => {
+  const s = chessState;
+  if (!s || s.gameOver) return;
+  if (s.vsBot && s.turn === 'b') return;
+
+  const chosenMove = s.legalTargets.find(m => m.to[0] === r && m.to[1] === c);
+  if (s.selected && chosenMove) {
+    executeChessTurn(s.selected, chosenMove);
+    if (s.vsBot && !s.gameOver && s.turn === 'b') {
+      setTimeout(runBotChessMove, 450);
+    }
+    return;
+  }
+
+  const piece = s.board[r][c];
+  if (piece && piece[0] === s.turn) {
+    s.selected = [r, c];
+    s.legalTargets = legalMovesForSquare(s, r, c);
+  } else {
+    s.selected = null;
+    s.legalTargets = [];
+  }
+  renderChessArena();
+};
+
+function executeChessTurn(from, move) {
+  const s = chessState;
+  const [fr, fc] = from;
+  const [tr, tc] = move.to;
+  const moving = s.board[fr][fc];
+  const captured = move.enPassant ? s.board[fr][tc] : s.board[tr][tc];
+  if (captured) {
+    if (s.turn === 'w') s.capturedByW.push(captured);
+    else s.capturedByB.push(captured);
+  }
+
+  if (moving === 'wK') { s.castling.wK = false; s.castling.wQ = false; }
+  if (moving === 'bK') { s.castling.bK = false; s.castling.bQ = false; }
+  if (moving === 'wR' && fr === 7 && fc === 0) s.castling.wQ = false;
+  if (moving === 'wR' && fr === 7 && fc === 7) s.castling.wK = false;
+  if (moving === 'bR' && fr === 0 && fc === 0) s.castling.bQ = false;
+  if (moving === 'bR' && fr === 0 && fc === 7) s.castling.bK = false;
+
+  s.epTarget = move.doublePawn ? [(fr + tr) / 2, fc] : null;
+  s.board = applyChessMove(s.board, from, move);
+
+  const files = 'abcdefgh';
+  s.moves.push(`${files[fc]}${8 - fr}→${files[tc]}${8 - tr}`);
+
+  if (s.turn === 'w') { s.whiteTime += s.increment; s.turn = 'b'; }
+  else { s.blackTime += s.increment; s.turn = 'w'; }
+
+  s.selected = null;
+  s.legalTargets = [];
+
+  const inCheck = isKingInCheck(s.board, s.turn);
+  const anyMove = hasAnyLegalMove(s, s.turn);
+  if (!anyMove) {
+    s.gameOver = true;
+    clearInterval(chessClockInterval);
+    if (inCheck) {
+      const winner = s.turn === 'w' ? s.blackName : s.whiteName;
+      s.statusText = `🏆 Checkmate! ${winner} wins!`;
+    } else {
+      s.statusText = '🤝 Stalemate! Match drawn.';
+    }
+  } else {
+    const sideLabel = s.turn === 'w' ? 'White' : 'Black';
+    s.statusText = inCheck ? `⚠️ Check! ${sideLabel} to move` : `${sideLabel} to move`;
+  }
+  renderChessArena();
+}
+
+function runBotChessMove() {
+  const s = chessState;
+  if (!s || s.gameOver || s.turn !== 'b') return;
+  const all = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (s.board[r][c]?.[0] === 'b') {
+        for (const m of legalMovesForSquare(s, r, c)) {
+          const target = s.board[m.to[0]][m.to[1]];
+          const val = target ? ({ P: 1, N: 3, B: 3, R: 5, Q: 9 }[target[1]] || 0) : 0;
+          all.push({ from: [r, c], move: m, score: val * 10 + Math.random() });
+        }
+      }
+    }
+  }
+  if (!all.length) return;
+  all.sort((a, b) => b.score - a.score);
+  executeChessTurn(all[0].from, all[0].move);
+}
+
+/* ============================================================
+   GAME-STYLE CHALLENGE ARENA
+   ============================================================ */
+window.createChallenge = async () => {
+  const mode = $('challengeMode').value;
+  const bankId = $('challengeBank').value;
+  const questionCount = Number($('challengeQuestionCount').value || 10);
+  const opponentId = $('challengeOpponent')?.value;
+
+  if (!bankId) return toast('Select a public question bank first.');
+  if (mode === '1v1' && !opponentId) {
+    return toast('Choose any friend or reviewee to challenge.');
+  }
+  if (mode === 'team' && (selectedTeamMembers.length < 2 || selectedTeamMembers.length > 5)) {
+    return toast('Team Mode requires 2 to 5 players (including you)!');
+  }
+
+  const bank = banks.find(b => b.id === bankId);
+  let pool = [];
+
+  if (isDemoSession || !supabase) {
+    pool = bank?.questions || [];
+  } else {
+    const { data, error } = await supabase
+      .from('questions')
+      .select('id, bank_id, question_text, choice_a, choice_b, choice_c, choice_d, correct_answer, explanation')
+      .eq('bank_id', bankId);
+    if (error) return toast(error.message);
+    pool = data || [];
+  }
+
+  if (!pool.length) return toast('Selected question bank has no questions yet.');
+
+  const shuffleQuestions = source => {
+    const copy = [...source];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+  const selectedQuestions = [];
+  while (selectedQuestions.length < questionCount) {
+    const round = shuffleQuestions(pool);
+    selectedQuestions.push(...round.slice(0, questionCount - selectedQuestions.length));
+  }
+
+  if (isDemoSession || !supabase) {
+    const newChal = {
+      id: 'chal-' + Date.now(),
+      challenger_id: user.id,
+      opponent_id: mode === '1v1' ? opponentId : null,
+      bank_id: bankId,
+      bank_title: bank?.title || 'Challenge Set',
+      mode,
+      question_count: questionCount,
+      team_members: mode === 'team' ? [...selectedTeamMembers] : [],
+      status: 'active',
+      questions: selectedQuestions,
+      challenger_score: 0,
+      opponent_score: 0
+    };
+    demoChallenges.unshift(newChal);
+    toast(`Launching ${mode === 'team' ? 'Team' : '1v1'} Game Match (${questionCount} Qs · 30s each)!`);
+    startGameArenaMatch(newChal);
+    return;
+  }
+
+  try {
+    const questionIds = selectedQuestions.map(q => q.id);
+    const { data: inserted, error } = await supabase
+      .from('challenges')
+      .insert({
+        challenger_id: user.id,
+        opponent_id: mode === '1v1' ? opponentId : null,
+        bank_id: bankId,
+        mode,
+        status: mode === 'team' ? 'active' : 'pending',
+        question_ids: questionIds,
+        question_count: questionCount,
+        time_limit_seconds: 30,
+        challenger_score: 0,
+        opponent_score: 0
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    if (mode === 'team' && inserted) {
+      const rows = selectedTeamMembers.map(m => ({
+        challenge_id: inserted.id,
+        user_id: m.id,
+        team_name: 'Squad Alpha',
+        score: 0
+      }));
+      await supabase.from('challenge_participants').insert(rows);
+      startGameArenaMatch({ ...inserted, questions: selectedQuestions, team_members: selectedTeamMembers });
+      return;
+    }
+
+    toast(`Challenge sent (${questionCount} questions · 30s each)!`);
+    loadChallenges();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+async function loadChallenges() {
+  const el = $('challengeList');
+  if (!el) return;
+  const renderRows = rows => {
+    const ownFinished = c => c.challenger_id === user.id ? !!c.challenger_finished : !!c.opponent_finished;
+    const hiddenIds = JSON.parse(localStorage.getItem(`sejane-hidden-battles-${user?.id || 'guest'}`) || '[]');
+    rows = rows.filter(c => !hiddenIds.includes(c.id));
+    const active = rows.filter(c => !['completed','declined','cancelled'].includes(c.status) && !ownFinished(c));
+    const history = rows.filter(c => ['completed','declined','cancelled'].includes(c.status) || ownFinished(c));
+    const activeHtml = active.map(c => {
+      const oppName = c.mode === 'team' ? 'Team Squad Match' : (c.challenger_id === user.id ? (c.opponent?.display_name || 'Opponent') : (c.profiles?.display_name || 'Challenger'));
+      const canAccept = c.opponent_id === user.id && c.status === 'pending';
+      const canPlay = c.status === 'accepted' || c.status === 'active';
+      return `<div class="challenge-row"><span><b>${c.mode === 'team' ? '🛡️ TEAM' : '⚔️ 1v1'} · ${esc(oppName)}</b><small>Status: ${esc(c.status)} · ${c.question_count || c.question_ids?.length || 10} Qs · 30s/Q</small></span>${canAccept ? `<button type="button" class="primary" onclick="window.acceptChallenge('${c.id}')">Accept</button>` : ''}${canPlay ? `<button type="button" class="primary" onclick="window.launchDbChallenge('${c.id}')">🎮 Enter Game</button>` : ''}</div>`;
+    }).join('');
+    const historyHtml = history.map(c => {
+      const mine = c.challenger_id === user.id ? Number(c.challenger_score || 0) : Number(c.opponent_score || 0);
+      const theirs = c.challenger_id === user.id ? Number(c.opponent_score || 0) : Number(c.challenger_score || 0);
+      const result = c.status === 'declined' ? 'Declined' : c.status === 'cancelled' ? 'Cancelled' : c.status !== 'completed' ? 'Waiting for opponent' : c.winner_id ? (c.winner_id === user.id ? 'Victory' : 'Defeat') : (c.challenger_finished && c.opponent_finished ? (mine === theirs ? 'Draw' : mine > theirs ? 'Victory' : 'Defeat') : 'Match ended');
+      return `<div class="challenge-row"><span><b>🏁 ${c.mode === 'team' ? 'TEAM MATCH' : '1v1 DUEL'} · ${esc(result)}</b><small>${mine}–${theirs} points · ${esc(c.status || 'completed')}</small></span>${c.status === 'completed' || ['declined','cancelled'].includes(c.status) ? `<button type="button" class="secondary" onclick="window.deleteChallengeHistory('${c.id}')">Delete</button>` : ''}</div>`;
+    }).join('');
+    el.innerHTML = `<h3 style="margin:14px 0 8px">Active Matches</h3>${activeHtml || '<p class="muted">No active matches. Completed matches are stored in Battle History.</p>'}<h3 style="margin:20px 0 8px">Battle History</h3>${historyHtml || '<p class="muted">No completed matches yet.</p>'}`;
+  };
+  if (isDemoSession || !supabase) {
+    renderRows(demoChallenges);
+    return;
+  }
+  const { data, error } = await supabase.from('challenges')
+    .select('*, profiles!challenges_challenger_id_fkey(display_name), opponent:profiles!challenges_opponent_id_fkey(display_name)')
+    .or(`challenger_id.eq.${user.id},opponent_id.eq.${user.id},mode.eq.team`)
+    .order('created_at', { ascending: false }).limit(100);
+  if (error) { el.innerHTML = `<p class="muted">${esc(error.message)}</p>`; return; }
+  renderRows(data || []);
+}
+
+window.deleteChallengeHistory = async id => {
+  if (!confirm('Remove this match from your Battle History? This only hides it from your account.')) return;
+  if (isDemoSession || !supabase) demoChallenges = demoChallenges.filter(c => c.id !== id);
+  else {
+    const key = `sejane-hidden-battles-${user?.id || 'guest'}`;
+    const hidden = JSON.parse(localStorage.getItem(key) || '[]');
+    if (!hidden.includes(id)) hidden.push(id);
+    localStorage.setItem(key, JSON.stringify(hidden));
+  }
+  toast('Match removed from your Battle History.');
+  loadChallenges();
+};
+
+window.resumeDemoChallenge = id => {
+  const c = demoChallenges.find(x => x.id === id);
+  if (c) startGameArenaMatch(c);
+};
+
+window.acceptChallenge = async id => {
+  if (!supabase || isDemoSession) return;
+  const { error } = await supabase.from('challenges').update({ status: 'accepted' }).eq('id', id);
+  if (error) return toast(error.message);
+  toast('Challenge accepted!');
+  window.launchDbChallenge(id);
+};
+
+window.launchDbChallenge = async id => {
+  const { data: c, error } = await supabase.from('challenges').select('*').eq('id', id).single();
+  if (error || !c) return toast('Could not load challenge.');
+  if (['completed','declined','cancelled'].includes(c.status) || (c.challenger_id === user.id ? c.challenger_finished : c.opponent_finished)) return toast('You have already finished this match. View Battle History for the result.');
+  const ids = Array.isArray(c.question_ids) ? c.question_ids : [];
+  const { data: qs } = await supabase.from('questions').select('*').in('id', ids);
+  const map = new Map((qs || []).map(q => [q.id, q]));
+  const ordered = ids.map(qid => map.get(qid)).filter(Boolean);
+  startGameArenaMatch({ ...c, questions: ordered });
+};
+
+function startGameArenaMatch(challenge) {
+  if (challengeTimer) clearInterval(challengeTimer);
+  challengeSession = {
+    challenge,
+    questions: challenge.questions || [],
+    index: 0,
+    score: 0,
+    streak: 0,
+    remaining: 30,
+    locked: false
+  };
+  renderGameArenaQuestion();
+}
+
+function renderGameArenaQuestion() {
+  if (challengeTimer) clearInterval(challengeTimer);
+  if (challengeBoardTimer) clearInterval(challengeBoardTimer);
+  const s = challengeSession;
+  if (!s || s.index >= s.questions.length) {
+    finishGameArenaMatch();
+    return;
+  }
+
+  const q = s.questions[s.index];
+  s.remaining = 30;
+  s.locked = false;
+
+  const isTeam = s.challenge.mode === 'team';
+  const teamCount = s.challenge.team_members?.length || 2;
+  const simulatedTeammatesBonus = isTeam ? s.score * (teamCount - 1) : 0;
+  const combinedScore = s.score + simulatedTeammatesBonus;
+
+  content.innerHTML = `<div class="card game-arena-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+      <div>
+        <span class="mono" style="color:#f59e0b;font-size:11px;font-weight:800">${isTeam ? `🛡️ TEAM MODE (${teamCount} PLAYERS)` : '⚔️ 1v1 RANKED DUEL'}</span>
+        <h2>Question ${s.index + 1} of ${s.questions.length}</h2>
+      </div>
+      <button type="button" class="logout" style="width:auto" onclick="window.exitGameMatch()">Forfeit / Exit</button>
+    </div>
+
+    <div class="game-hud">
+      <div class="game-hud-box">
+        <div class="game-hud-label">TIME LEFT</div>
+        <div class="game-hud-val" id="gameTimerVal" style="color:#f59e0b">30s</div>
+      </div>
+      <div class="game-hud-box">
+        <div class="game-hud-label">YOUR SCORE</div>
+        <div class="game-hud-val" id="gameScoreVal">${s.score}</div>
+      </div>
+      <div class="game-hud-box">
+        <div class="game-hud-label">${isTeam ? 'TEAM COMBINED' : 'STREAK'}</div>
+        <div class="game-hud-val" style="color:#10b981">${isTeam ? combinedScore : `${s.streak}🔥`}</div>
+      </div>
+      <div class="game-hud-box">
+        <div class="game-hud-label">PROGRESS</div>
+        <div class="game-hud-val">${s.index + 1}/${s.questions.length}</div>
+      </div>
+    </div>
+
+    <div class="challenge-progress"><div id="gameTimerBar" style="width:100%"></div></div>
+    <div id="matchLiveBoard" class="card" style="margin:12px 0;padding:12px"><b>LIVE MATCH LEADERBOARD</b><p class="muted">Updating scores…</p></div>
+
+    <div style="font-size:19px;font-weight:800;line-height:1.55;margin:16px 0;color:#fff">
+      ${esc(q.question_text)}
+    </div>
+
+    <div class="game-choices-grid">
+      ${['A', 'B', 'C', 'D'].map(letter => `
+        <button type="button" class="game-choice-btn" data-ans="${letter}" onclick="window.submitGameAnswer('${letter}')">
+          <span class="game-choice-key">${letter}</span>
+          <span>${esc(q['choice_' + letter.toLowerCase()])}</span>
+        </button>
+      `).join('')}
+    </div>
+  </div>`;
+
+  const updateBoard = async () => {
+    if (!challengeSession || !s.challenge.id || isDemoSession || !supabase) {
+      const board=$('matchLiveBoard'); if(board) board.innerHTML=`<b>LIVE MATCH LEADERBOARD</b><p>You: <strong>${s.score} pts</strong> · Opponent: <strong>${Number(s.challenge.opponent_score || 0)} pts</strong></p>`;
+      return;
+    }
+    const {data}=await supabase.from('challenges').select('challenger_score,opponent_score,status,winner_id').eq('id',s.challenge.id).single();
+    const board=$('matchLiveBoard'); if(!board || !data) return;
+    const mine=s.challenge.challenger_id===user.id?data.challenger_score:data.opponent_score;
+    const theirs=s.challenge.challenger_id===user.id?data.opponent_score:data.challenger_score;
+    board.innerHTML=`<b>LIVE MATCH LEADERBOARD</b><p style="margin-top:6px">You: <strong>${Number(mine||0)} pts</strong> · Opponent: <strong>${Number(theirs||0)} pts</strong></p>${data.status==='completed'?'<small class="muted">Match completed</small>':''}`;
+    if(data.status==='completed' && challengeSession===s){ if(challengeTimer)clearInterval(challengeTimer); if(challengeBoardTimer)clearInterval(challengeBoardTimer); challengeSession=null; toast('The match has ended. Returning to Battle History.'); navigateToView('games'); }
+  };
+  updateBoard();
+  if (challengeBoardTimer) clearInterval(challengeBoardTimer);
+  challengeBoardTimer = setInterval(updateBoard, 2500);
+  challengeTimer = setInterval(() => {
+    s.remaining -= 1;
+    const tEl = $('gameTimerVal');
+    const bar = $('gameTimerBar');
+    if (tEl) tEl.textContent = `${Math.max(0, s.remaining)}s`;
+    if (bar) bar.style.width = `${(Math.max(0, s.remaining) / 30) * 100}%`;
+    if (s.remaining <= 0) {
+      clearInterval(challengeTimer);
+      window.submitGameAnswer(null, true);
+    }
+  }, 1000);
+}
+
+window.submitGameAnswer = async (ans, timedOut = false) => {
+  const s = challengeSession;
+  if (!s || s.locked) return;
+  s.locked = true;
+  clearInterval(challengeTimer);
+
+  const q = s.questions[s.index];
+  const isCorrect = !timedOut && ans && q.correct_answer && ans.toUpperCase() === q.correct_answer.toUpperCase();
+
+  if (isCorrect) {
+    s.score += 100;
+    s.streak += 1;
+  } else {
+    s.streak = 0;
+  }
+  if (!isDemoSession && supabase && s.challenge.id) {
+    const currentMatch = await supabase.from('challenges').select('status').eq('id', s.challenge.id).single();
+    if (currentMatch.data?.status === 'completed') { challengeSession=null; toast('This match has already ended.'); navigateToView('games'); return; }
+    const scoreField = s.challenge.challenger_id === user.id ? 'challenger_score' : 'opponent_score';
+    const scoreUpdate = { [scoreField]: s.score, status: 'active' };
+    await supabase.from('challenges').update(scoreUpdate).eq('id', s.challenge.id);
+  }
+
+  document.querySelectorAll('.game-choice-btn').forEach(btn => {
+    btn.disabled = true;
+    const bAns = btn.dataset.ans;
+    if (q.correct_answer && bAns === q.correct_answer.toUpperCase()) {
+      btn.classList.add('correct');
+    } else if (ans && bAns === ans) {
+      btn.classList.add('wrong');
+    }
+  });
+
+  if ($('gameScoreVal')) $('gameScoreVal').textContent = s.score;
+
+  setTimeout(() => {
+    s.index += 1;
+    renderGameArenaQuestion();
+  }, 850);
+};
+
+window.exitGameMatch = async () => {
+  if (challengeTimer) clearInterval(challengeTimer);
+  if (challengeBoardTimer) clearInterval(challengeBoardTimer);
+  const s = challengeSession;
+  if (s && s.challenge && !s.finished) {
+    s.finished = true;
+    if (isDemoSession || !supabase) {
+      s.challenge.status = 'completed';
+      s.challenge.forfeited_by = user.id;
+      s.challenge.winner_id = s.challenge.challenger_id === user.id ? s.challenge.opponent_id : s.challenge.challenger_id;
+    } else if (s.challenge.id) {
+      const isChallenger = s.challenge.challenger_id === user.id;
+      const winnerId = isChallenger ? s.challenge.opponent_id : s.challenge.challenger_id;
+      const payload = { status: 'completed', completed_at: new Date().toISOString(), winner_id: winnerId,
+        ...(isChallenger ? { challenger_finished: true } : { opponent_finished: true }) };
+      const { error } = await supabase.from('challenges').update(payload).eq('id', s.challenge.id);
+      if (error) toast(`Could not save forfeit: ${error.message}`);
+    }
+  }
+  challengeSession = null;
+  navigateToView('games');
+};
+
+async function finishGameArenaMatch() {
+  if (challengeTimer) clearInterval(challengeTimer);
+  if (challengeBoardTimer) clearInterval(challengeBoardTimer);
+  const s = challengeSession;
+  if (!s) return;
+
+  const isTeam = s.challenge.mode === 'team';
+  const teamCount = s.challenge.team_members?.length || 2;
+  const teamCombined = isTeam ? s.score * teamCount : s.score;
+
+  if (!isDemoSession && supabase && s.challenge.id) {
+    const isChallenger = s.challenge.challenger_id === user.id;
+    const latest = await supabase.from('challenges').select('*').eq('id', s.challenge.id).single();
+    const prior = latest.data || s.challenge;
+    const nextChallengerFinished = isChallenger ? true : !!prior.challenger_finished;
+    const nextOpponentFinished = isChallenger ? !!prior.opponent_finished : true;
+    const nextChallengerScore = isChallenger ? s.score : Number(prior.challenger_score || 0);
+    const nextOpponentScore = isChallenger ? Number(prior.opponent_score || 0) : s.score;
+    const bothFinished = nextChallengerFinished && nextOpponentFinished;
+    const winnerId = bothFinished ? (nextChallengerScore === nextOpponentScore ? null : nextChallengerScore > nextOpponentScore ? prior.challenger_id : prior.opponent_id) : null;
+    const updatePayload = { challenger_score: nextChallengerScore, opponent_score: nextOpponentScore,
+      challenger_finished: nextChallengerFinished, opponent_finished: nextOpponentFinished,
+      ...(bothFinished ? { status: 'completed', completed_at: new Date().toISOString(), winner_id: winnerId } : { status: 'active' }) };
+    await supabase.from('challenges').update(updatePayload).eq('id', s.challenge.id);
+    if (isTeam) {
+      await supabase
+        .from('challenge_participants')
+        .update({ score: s.score })
+        .eq('challenge_id', s.challenge.id)
+        .eq('user_id', user.id);
+    }
+  }
+
+  if (isDemoSession || !supabase) { s.challenge.status = 'completed'; s.challenge.challenger_score = s.challenge.challenger_id === user.id ? s.score : (s.challenge.challenger_score || 0); s.challenge.opponent_score = s.challenge.opponent_id === user.id ? s.score : (s.challenge.opponent_score || 0); s.challenge.winner_id = s.challenge.challenger_score === s.challenge.opponent_score ? null : (s.challenge.challenger_score > s.challenge.opponent_score ? s.challenge.challenger_id : s.challenge.opponent_id); }
+  const resultLabel = s.challenge.winner_id ? (s.challenge.winner_id === user.id ? 'YOU WON' : 'OPPONENT WON') : (!isDemoSession && supabase ? 'YOUR SCORE IS SAVED · WAITING FOR OPPONENT' : 'ROUND COMPLETED');
+  content.innerHTML = `<div class="card game-arena-card" style="text-align:center;max-width:660px;margin:0 auto">
+    <div style="font-size:56px">🏆</div>
+    <h2 style="font-size:26px;margin-top:6px">${isTeam ? 'TEAM MATCH COMPLETED!' : 'CHALLENGE COMPLETED!'}</h2><p style="font-weight:800;color:var(--cyan)">${resultLabel}</p>
+    <div class="mono" style="font-size:44px;font-weight:900;color:#00f0ff;margin:12px 0">
+      ${isTeam ? `${teamCombined} PTS (Team Combined)` : `${s.score} PTS`}
+    </div>
+    <p class="muted" style="margin-bottom:18px">
+      Your individual score: <b>${s.score} pts</b> across ${s.questions.length} questions.
+    </p>
+    <button type="button" class="primary" onclick="window.exitGameMatch()">Back to Challenge Arena</button>
+  </div>`;
+  challengeSession = null;
+}
+
+/* ============================================================
+   CEO MEMBER ACTIVITY — auth.users trigger-backed signup/login log
+   ============================================================ */
+async function renderCeoAdmin() {
+  if (!isCeoAccount(user?.email, profile?.role)) {
+    content.innerHTML = '<div class="card"><h2>Access restricted</h2><p class="muted">CEO access is required.</p></div>';
+    return;
+  }
+  content.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><h2>👑 CEO · Member Activity</h2><p class="muted">Registered accounts and recorded sign-in activity.</p></div><button type="button" class="primary" onclick="window.refreshCeoActivity()">↻ Refresh</button></div><div id="ceoActivitySummary" class="muted" style="margin:12px 0">Loading member activity…</div><div id="ceoActivityList"></div></div>`;
+  await window.refreshCeoActivity();
+}
+window.refreshCeoActivity = async () => {
+  if (!isCeoAccount(user?.email, profile?.role)) return;
+  const list = $('ceoActivityList');
+  if (!list) return;
+  if (isDemoSession || !supabase) {
+    $('ceoActivitySummary').textContent = 'Preview mode: live registration records require a connected Supabase account.';
+    list.innerHTML = '<p class="muted">No real member activity is available in Preview Mode.</p>';
+    return;
+  }
+  const { data, error } = await supabase.from('ceo_member_activity').select('id,user_id,email,event_type,created_at').order('created_at', { ascending: false }).limit(200);
+  if (error) {
+    $('ceoActivitySummary').textContent = 'Member activity table is not ready.';
+    list.innerHTML = `<p class="muted">${esc(error.message)}<br>Run supabase_ceo_member_directory_patch.sql in Supabase SQL Editor, then refresh.</p>`;
+    return;
+  }
+  const rows = data || [];
+  const signups = rows.filter(r => r.event_type === 'signup');
+  const uniqueMembers = new Set(rows.map(r => r.user_id)).size;
+  $('ceoActivitySummary').textContent = `${uniqueMembers} registered accounts recorded · ${signups.length} signup events in the latest 200 activity records`;
+  list.innerHTML = rows.length ? `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:10px">Reviewee / Email</th><th style="text-align:left;padding:10px">Activity</th><th style="text-align:left;padding:10px">Date & time</th></tr></thead><tbody>${rows.map(r => `<tr style="border-top:1px solid var(--border)"><td style="padding:10px">${esc(r.email || 'Email unavailable')}<small style="display:block;color:var(--muted)">${esc(r.user_id)}</small></td><td style="padding:10px"><b>${r.event_type === 'signup' ? 'New sign-up' : 'Logged in'}</b></td><td style="padding:10px">${new Date(r.created_at).toLocaleString()}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No sign-ups or logins have been recorded yet. New events will appear after the SQL trigger is installed.</p>';
+};
+
+/* ============================================================
+   FRIENDS
+   ============================================================ */
+function renderFriends() {
+  content.innerHTML = `<div class="two-col-grid">
+    <div class="card">
+      <h2>Find reviewees</h2>
+      <p class="muted" style="margin:6px 0 12px">Search using real name or nickname.</p>
+      <div style="display:flex;gap:8px">
+        <input id="searchPeople" placeholder="Search reviewee..." style="margin:0">
+        <button type="button" class="primary" onclick="window.searchPeople()">Search</button>
+      </div>
+      <div id="searchResults" style="margin-top:12px"></div>
+      <h2 style="margin-top:20px">Suggested reviewees</h2>
+      <div id="suggestedPeople" class="muted" style="margin-top:8px">Loading suggestions…</div>
+    </div>
+    <div class="card">
+      <h2>Friend requests</h2>
+      <div id="requestsList" style="margin-top:8px">Loading…</div>
+      <h2 style="margin-top:20px">Your friends</h2>
+      <div id="friendsList" style="margin-top:8px"></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+      <div>
+        <h2>🟢 All Reviewees Status (Online &amp; Offline)</h2>
+        <p class="muted">Live presence across all registered reviewees.</p>
+      </div>
+      <span id="revieweeOnlineSummary" class="scada-pill">Checking status…</span>
+    </div>
+    <div class="two-col-grid" style="gap:14px">
+      <div>
+        <h3 style="font-size:14px;color:#22c55e;margin-bottom:8px">● Online Now</h3>
+        <div id="allOnlineReviewees"></div>
+      </div>
+      <div>
+        <h3 style="font-size:14px;color:#94a3b8;margin-bottom:8px">○ Offline</h3>
+        <div id="allOfflineReviewees"></div>
+      </div>
+    </div>
+  </div>`;
+  loadFriendPanel();
+}
+
+function renderAllRevieweesPresence(directoryList) {
+  const onlineBox = $('allOnlineReviewees');
+  const offlineBox = $('allOfflineReviewees');
+  const summary = $('revieweeOnlineSummary');
+  if (!onlineBox || !offlineBox) return;
+
+  const friendSet = new Set(friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id));
+  const list = (directoryList && directoryList.length ? directoryList : (allPeople.length ? allPeople : SEED_PEOPLE)).filter(p => p.id !== user.id);
+
+  const onlineList = list.filter(p => isUserOnline(p.id));
+  const offlineList = list.filter(p => !isUserOnline(p.id));
+
+  if (summary) summary.textContent = `${onlineList.length} ONLINE · ${offlineList.length} OFFLINE`;
+  onlineBox.innerHTML = onlineList.length
+    ? onlineList.map(p => personDirectoryRow(p, friendSet.has(p.id))).join('')
+    : '<div class="muted">No other reviewees online right now.</div>';
+  offlineBox.innerHTML = offlineList.length
+    ? offlineList.map(p => personDirectoryRow(p, friendSet.has(p.id))).join('')
+    : '<div class="muted">Everyone is currently online!</div>';
+}
+
+async function loadFriendPanel() {
+  const friendIds = friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id);
+  const friendSet = new Set(friendIds);
+  const requestIds = friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id);
+  if (isDemoSession || !supabase) {
+    $('requestsList').innerHTML = '<div class="muted">No pending requests in preview mode.</div>';
+    const people = SEED_PEOPLE.filter(p => p.id !== user.id);
+    $('suggestedPeople').innerHTML = people.slice(0, 4).map(p => personDirectoryRow(p, friendSet.has(p.id))).join('') || '<div class="muted">No suggestions yet.</div>';
+    $('friendsList').innerHTML = people.filter(p => friendSet.has(p.id)).map(p => personFriendRow(p)).join('') || '<div class="muted">Add fellow reviewees to connect.</div>';
+    renderAllRevieweesPresence(people);
+    return;
+  }
+
+  try {
+    const { data: requests, error: reqErr } = await supabase.from('friend_requests').select('id,sender_id,status').eq('receiver_id', user.id).eq('status', 'pending');
+    if (reqErr) throw reqErr;
+    const pendingIds = (requests || []).map(r => r.sender_id);
+    let requestPeople = [];
+    if (pendingIds.length) {
+      const { data } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').in('id', pendingIds);
+      requestPeople = data || [];
+    }
+    $('requestsList').innerHTML = (requests || []).length
+      ? requests.map(r => { const person = requestPeople.find(p => p.id === r.sender_id); return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0"><button type="button" class="secondary" onclick="window.viewRevieweeProfile('${r.sender_id}')">${esc(person?.display_name || 'Reviewee')} · View profile</button><button type="button" class="primary" style="padding:6px 12px;font-size:12px" onclick="window.acceptReq('${r.id}')">Accept</button></div>`; }).join('')
+      : '<div class="muted">No pending requests.</div>';
+
+    let directory = allPeople || [];
+    if (!directory.length) {
+      const { data } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').neq('id', user.id).limit(60);
+      directory = data || [];
+      allPeople = directory;
+    }
+    $('suggestedPeople').innerHTML = directory.filter(p => !friendSet.has(p.id) && !pendingIds.includes(p.id)).slice(0, 5).map(p => personDirectoryRow(p, false)).join('') || '<div class="muted">No new suggestions right now.</div>';
+    renderAllRevieweesPresence(directory);
+
+    if (!friendIds.length) {
+      $('friendsList').innerHTML = '<div class="muted">Add fellow reviewees to connect.</div>';
+      return;
+    }
+    const { data: people, error: peopleErr } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').in('id', friendIds);
+    if (peopleErr) throw peopleErr;
+    $('friendsList').innerHTML = (people || []).map(personFriendRow).join('') || '<div class="muted">No friend profiles found.</div>';
+  } catch (err) {
+    toast(`Could not load member profiles: ${err.message}. Run the supplied CEO/profile SQL patch.`);
+  }
+}
+
+function personDirectoryRow(p, isFriend) {
+  const online = isUserOnline(p.id);
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)">
+    <button type="button" class="secondary" style="display:flex;align-items:center;gap:9px;text-align:left;min-width:0" onclick="window.viewRevieweeProfile('${p.id}')">${avatarHTML(p,34)}<span><b>${esc(p.display_name || 'Reviewee')}</b><small style="display:block;color:var(--muted)">${online ? '● Active now' : '○ Offline'} · View profile</small></span></button>
+    ${isFriend ? '<span class="muted">Friends</span>' : `<button type="button" class="primary" style="padding:6px 10px;font-size:12px" onclick="window.sendReq('${p.id}')">Add friend</button>`}
+  </div>`;
+}
+function personFriendRow(p) {
+  const online = isUserOnline(p.id);
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)">
+    <button type="button" class="secondary" style="display:flex;align-items:center;gap:9px;text-align:left" onclick="window.viewRevieweeProfile('${p.id}')">${avatarHTML(p,36)}<span><b>${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</b><small style="display:block;color:${online ? '#22c55e' : 'var(--muted)'}">${online ? '● Active now' : '○ Offline'} · View profile</small></span></button>
+    <button type="button" class="primary" style="padding:6px 10px;font-size:12px" onclick="window.openChat('${p.id}')">Message</button>
+  </div>`;
+}
+
+window.viewRevieweeProfile = async (id, returnView = 'friends') => {
+  let p = null;
+  if (isDemoSession || !supabase) p = SEED_PEOPLE.find(x => x.id === id) || null;
+  else {
+    const { data, error } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').eq('id', id).maybeSingle();
+    if (error) return toast(`Profile unavailable: ${error.message}. Run the supplied profile SQL patch.`);
+    p = data;
+  }
+  if (!p) return toast('Profile not found.');
+  const isFriend = friends.some(f => (f.sender_id === user.id && f.receiver_id === id) || (f.receiver_id === user.id && f.sender_id === id)) && friends.some(f => f.status === 'accepted');
+  const online = isUserOnline(id);
+  const backLabel = returnView === 'chat' ? '← Back to Conversation' : '← Back to Reviewees & Friends';
+  content.innerHTML = `<div class="card" style="max-width:760px;margin:0 auto">
+    <button type="button" class="secondary" onclick="window.navigateToView('${esc(returnView)}')">${backLabel}</button>
+    <div style="height:170px;border-radius:14px;margin:16px 0;background:${p.cover_url ? `linear-gradient(90deg,rgba(3,21,27,.35),rgba(3,21,27,.1)),url('${esc(p.cover_url)}') center/cover` : 'linear-gradient(120deg,#063a48,#087b91)'}"></div>
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">${avatarHTML(p,88)}<div><h2>${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</h2><div style="color:${online ? '#22c55e' : 'var(--muted)'};font-size:13px">${online ? '● Active now' : '○ Offline'}</div>${p.nickname ? `<div class="muted">@${esc(p.nickname)}</div>` : ''}</div></div>
+    <div style="margin-top:18px"><h3>About</h3><p class="muted" style="white-space:pre-wrap">${esc(p.bio || 'No bio added yet.')}</p>${p.school ? `<p class="muted">School: ${esc(p.school)}</p>` : ''}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px">${isFriend ? `<button type="button" class="primary" onclick="window.openChat('${id}')">💬 Message friend</button>` : `<button type="button" class="primary" onclick="window.sendReq('${id}')">＋ Add friend</button><span class="muted" style="align-self:center">You can message this reviewee after becoming friends.</span>`}</div>
+  </div>`;
+};
+
+window.searchPeople = async () => {
+  const term = $('searchPeople').value.trim();
+  if (!term) return toast('Enter a name or nickname to search.');
+  let results = [];
+  if (isDemoSession || !supabase) {
+    results = SEED_PEOPLE.filter(p => p.id !== user.id && `${p.display_name} ${p.nickname || ''}`.toLowerCase().includes(term.toLowerCase()));
+  } else {
+    const { data, error } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').or(`display_name.ilike.%${term}%,nickname.ilike.%${term}%`).neq('id', user.id).limit(20);
+    if (error) return toast(`Search unavailable: ${error.message}. Run the supplied profile SQL patch.`);
+    results = data || [];
+  }
+  const friendIds = new Set(friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id));
+  $('searchResults').innerHTML = results.length ? results.map(p => personDirectoryRow(p, friendIds.has(p.id))).join('') : '<div class="muted">No reviewees found.</div>';
+};
+
+window.sendReq = async id => {
+  if (isDemoSession || !supabase) return toast('Friend request sent (preview mode)');
+  const { error } = await supabase.from('friend_requests').insert({ sender_id: user.id, receiver_id: id, status: 'pending' });
+  toast(error ? error.message : 'Friend request sent');
+};
+
+window.acceptReq = async id => {
+  if (isDemoSession || !supabase) return;
+  const { error } = await supabase.from('friend_requests').update({ status: 'accepted' }).eq('id', id).eq('receiver_id', user.id);
+  if (error) toast(error.message);
+  else {
+    await loadFriends();
+    loadFriendPanel();
+    toast('Friend request accepted');
+  }
+};
+
+/* ============================================================
+   STUDENT PROFILE (Restored Gender, Birthday, Address/Location, School)
+   ============================================================ */
+function renderProfile() {
+  const p = profile || {};
+  const metaParts = [
+    p.gender ? p.gender : null,
+    p.birthday ? `Born ${p.birthday}` : null,
+    p.school || 'School not set',
+    p.location || 'Address not set'
+  ].filter(Boolean);
+
+  content.innerHTML = `<div class="card" style="max-width:760px;margin:0 auto">
+    ${p.cover_url ? `<div style="height:150px;border-radius:12px;background:linear-gradient(90deg,rgba(3,21,27,.25),rgba(3,21,27,.1)),url('${esc(p.cover_url)}') center/cover;margin-bottom:18px"></div>` : ''}
+    <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:20px">
+      ${avatarHTML(p, 96)}
+      <div>
+        <h2>${esc(p.display_name || 'Student Profile')}${ceoBadge(isCeoAccount(user?.email, p.role))}</h2>
+        <div class="muted" style="margin-top:4px">${esc(metaParts.join(' · '))}</div>
+        ${p.bio ? `<p style="margin-top:8px;max-width:520px">${esc(p.bio)}</p>` : ''}
+      </div>
+    </div>
+    <form id="profileForm">
+      <label>Profile Picture (visible in Messenger &amp; Arena)
+        <input type="file" id="profilePhoto" accept="image/png,image/jpeg,image/webp">
+      </label>
+      <label>Profile Cover Photo (optional)
+        <input type="file" id="profileCover" accept="image/png,image/jpeg,image/webp">
+      </label>
+      <label>Bio
+        <textarea id="profileBio" rows="3" maxlength="300" placeholder="A short introduction about you">${esc(p.bio || '')}</textarea>
+      </label>
+      <div class="two-col-grid" style="gap:12px">
+        <label>Real / Full Name
+          <input id="profileName" value="${esc(p.display_name || '')}" required>
+        </label>
+        <label>Nickname
+          <input id="profileNickname" value="${esc(p.nickname || '')}" placeholder="e.g. Andoy">
+        </label>
+        <label>Gender
+          <select id="profileGender">
+            <option value="" ${!p.gender ? 'selected' : ''}>-- Select Gender --</option>
+            <option value="Male" ${p.gender === 'Male' ? 'selected' : ''}>Male</option>
+            <option value="Female" ${p.gender === 'Female' ? 'selected' : ''}>Female</option>
+            <option value="Prefer not to say" ${p.gender === 'Prefer not to say' ? 'selected' : ''}>Prefer not to say</option>
+          </select>
+        </label>
+        <label>Birthday
+          <input type="date" id="profileBirthday" value="${esc(p.birthday || '')}">
+        </label>
+        <label>Address / City / Province
+          <input id="profileLocation" value="${esc(p.location || '')}" placeholder="e.g. Cebu City / Kalibo, Aklan">
+        </label>
+        <label>School / University
+          <input id="profileSchool" value="${esc(p.school || '')}" placeholder="e.g. Garcia College of Technology">
+        </label>
+      </div>
+      <button type="submit" class="primary" style="margin-top:14px">Save My Profile</button>
+    </form>
+  </div>`;
+
+  let pendingAvatarFile = null;
+  let pendingCoverFile = null;
+
+  $('profilePhoto').onchange = e => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    pendingAvatarFile = f;
+    const img = content.querySelector('.user-avatar');
+    if (img && img.tagName === 'IMG') img.src = URL.createObjectURL(f);
+    toast(`Photo selected: ${f.name}`);
+  };
+  $('profileCover').onchange = e => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    pendingCoverFile = f;
+    toast(`Cover selected: ${f.name}`);
+  };
+
+  $('profileForm').onsubmit = async e => {
+    e.preventDefault();
+    const display_name = $('profileName').value.trim();
+    const nickname = $('profileNickname').value.trim();
+    const gender = $('profileGender').value;
+    const birthday = $('profileBirthday').value || null;
+    const location = $('profileLocation').value.trim();
+    const school = $('profileSchool').value.trim();
+    const file = $('profilePhoto').files?.[0] || pendingAvatarFile;
+    const coverFile = $('profileCover').files?.[0] || pendingCoverFile;
+    const bio = $('profileBio').value.trim();
+
+    if (isDemoSession || !supabase) {
+      profile = {
+        ...profile,
+        display_name,
+        nickname,
+        gender,
+        birthday: birthday || '',
+        location,
+        school,
+        bio,
+        cover_url: coverFile ? URL.createObjectURL(coverFile) : profile.cover_url,
+        avatar_url: file ? URL.createObjectURL(file) : profile.avatar_url
+      };
+      await loadProfile();
+      renderProfile();
+      toast('Profile updated in preview mode!');
+      return;
+    }
+
+    let avatar_url = profile?.avatar_url || '';
+    if (file) {
+      const ext = file.name.split('.').pop().toLowerCase();
+      const filePath = `${user.id}/avatar-${Date.now()}.${ext}`;
+      const { error: upErr } = await supabase.storage.from('profile-photos').upload(filePath, file, { upsert: true, contentType: file.type });
+      if (upErr) return toast(upErr.message);
+      const { data: pub } = supabase.storage.from('profile-photos').getPublicUrl(filePath);
+      avatar_url = pub.publicUrl;
+    }
+
+    let cover_url = profile?.cover_url || '';
+    if (coverFile) {
+      const ext = coverFile.name.split('.').pop().toLowerCase();
+      const path = `${user.id}/cover-${Date.now()}.${ext}`;
+      const { error: coverErr } = await supabase.storage.from('profile-photos').upload(path, coverFile, { upsert: true, contentType: coverFile.type });
+      if (coverErr) return toast(coverErr.message);
+      cover_url = supabase.storage.from('profile-photos').getPublicUrl(path).data.publicUrl;
+    }
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .upsert({
+        id: user.id,
+        display_name,
+        nickname,
+        gender,
+        birthday,
+        location,
+        school,
+        bio,
+        cover_url,
+        avatar_url,
+        role: profile?.role || 'reviewee'
+      }, { onConflict: 'id' })
+      .select()
+      .single();
+    if (error) return toast(error.message);
+    profile = data;
+    await loadProfile();
+    renderProfile();
+    toast('Profile saved!');
+  };
+}
+
+/* ============================================================
+   STUDY TOOLS & INTERACTIVE CALENDAR
+   ============================================================ */
+let featureTheme = 'ocean';
+let pomodoroTimer = null;
+let pomodoroSeconds = 1500;
+let pomodoroRunning = false;
+
+// Theme application is initialized below with the selectable accent palette.
+
+function scheduleStorageKey() {
+  return `sejane-study-schedule-${user?.id || 'demo'}`;
+}
+
+function getStudyEvents() {
+  try {
+    return JSON.parse(localStorage.getItem(scheduleStorageKey()) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function saveStudyEvents(list) {
+  localStorage.setItem(scheduleStorageKey(), JSON.stringify(list));
+}
+
+function renderCalendarWidget(large = false) {
+  const events = getStudyEvents();
+  const eventDates = new Set(events.map(ev => ev.date));
+  const examDate = profile?.board_exam_date || localStorage.getItem('sejane-board-exam-date') || '';
+  if (examDate) eventDates.add(examDate);
+
+  const monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+  const firstDay = new Date(calYear, calMonth, 1).getDay();
+  const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  let cells = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    .map(d => `<div class="cal-dow">${d}</div>`)
+    .join('');
+
+  for (let i = 0; i < firstDay; i++) {
+    cells += `<div></div>`;
+  }
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateStr = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const isToday = dateStr === todayStr;
+    const isSelected = dateStr === selectedCalDate;
+    const hasEvent = eventDates.has(dateStr);
+
+    cells += `<div class="cal-day ${isToday ? 'today' : ''} ${hasEvent ? 'has-event' : ''}"
+      style="cursor:pointer;${isSelected ? 'background:rgba(0,240,255,0.22);font-weight:800;' : ''}"
+      onclick="window.selectCalendarDate('${dateStr}')">
+      ${day}
+      ${hasEvent ? '<i>•</i>' : ''}
+    </div>`;
+  }
+
+  return `
+    <div class="calendar-head">
+      <button type="button" onclick="window.shiftCalendarMonth(-1)">‹ Prev</button>
+      <b>${monthNames[calMonth]} ${calYear}</b>
+      <button type="button" onclick="window.shiftCalendarMonth(1)">Next ›</button>
+    </div>
+    <div class="calendar-grid ${large ? 'calendar-large' : ''}">${cells}</div>
+  `;
+}
+
+window.shiftCalendarMonth = delta => {
+  calMonth += delta;
+  if (calMonth < 0) {
+    calMonth = 11;
+    calYear -= 1;
+  } else if (calMonth > 11) {
+    calMonth = 0;
+    calYear += 1;
+  }
+  if (currentView === 'study') renderStudyTools();
+  else renderDashboard();
+};
+
+window.selectCalendarDate = dateStr => {
+  selectedCalDate = dateStr;
+  if (currentView === 'study') {
+    renderStudyTools();
+  } else {
+    navigateToView('study');
+  }
+};
+
+function renderFeatureDashboardExtras() {
+  const wrap = document.createElement('div');
+  wrap.className = 'feature-dashboard-grid';
+  const events = getStudyEvents();
+  const upcoming = events.slice(0, 2);
+
+  wrap.innerHTML = `
+    <div class="feature-card">
+      <div class="feature-card-title">BOARD EXAM COUNTDOWN</div>
+      <div class="countdown-number" id="examCountdown">Set date</div>
+      <button type="button" class="primary" onclick="window.navigateToView('settings')">Set exam date</button>
+    </div>
+    <div class="feature-card">
+      <div class="feature-card-title">POMODORO TIMER</div>
+      <div class="pomodoro-time" id="dashPomodoro">25:00</div>
+      <button type="button" class="primary" onclick="window.navigateToView('study')">Open Timer</button>
+    </div>
+    <div class="feature-card" style="grid-column: span 2">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <div class="feature-card-title" style="margin:0">STUDY CALENDAR</div>
+        <button type="button" class="primary" style="padding:5px 10px;font-size:11px" onclick="window.navigateToView('study')">Open Full Calendar</button>
+      </div>
+      ${renderCalendarWidget(false)}
+      ${upcoming.length ? `<div class="muted" style="margin-top:8px">Next: <b>${esc(upcoming[0].date)}</b> — ${esc(upcoming[0].title)}</div>` : ''}
+    </div>
+  `;
+  content.appendChild(wrap);
+  const date = profile?.board_exam_date || localStorage.getItem('sejane-board-exam-date');
+  if (date && $('examCountdown')) {
+    const days = Math.ceil((new Date(`${date}T00:00:00`) - new Date()) / 86400000);
+    $('examCountdown').textContent = days >= 0 ? `${days} days left` : `${Math.abs(days)} days past`;
+  }
+}
+
+function renderStudyTools() {
+  const events = getStudyEvents().sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+
+  content.innerHTML = `<div class="feature-page">
+    <div class="feature-page-grid">
+      <div class="card">
+        <h2>📅 Study Calendar &amp; Schedule</h2>
+        <p class="muted" style="margin:4px 0 12px">Click any date on the calendar to schedule review topics, mock exams, or reminders.</p>
+        ${renderCalendarWidget(true)}
+      </div>
+
+      <div class="card pomodoro-card">
+        <h2>⏱ Pomodoro Focus Timer</h2>
+        <p class="muted" style="margin-top:4px">25-minute deep focus intervals for solving EE/Math sets.</p>
+        <div id="pomodoroBig" class="pomodoro-big">25:00</div>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+          <button type="button" class="primary" id="pomoToggleBtn">Start / Pause</button>
+          <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" id="pomoShortBreakBtn">5m Break</button>
+          <button type="button" class="logout" style="width:auto" id="pomoResetBtn">Reset 25m</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🗓️ Study Schedule Planner (Selected: <span class="mono cyan">${esc(selectedCalDate)}</span>)</h2>
+      <form id="scheduleForm" class="schedule-form" style="margin-top:12px">
+        <input type="date" id="schedDate" value="${esc(selectedCalDate)}" required>
+        <input type="time" id="schedTime" value="08:00" required>
+        <input type="text" id="schedTitle" placeholder="e.g. Solve 50 AC Circuits & Transformers problems" required>
+        <select id="schedSubject">
+          <option value="EE">EE</option>
+          <option value="Math">Math</option>
+          <option value="ESAS">ESAS</option>
+          <option value="General">General</option>
+        </select>
+        <button type="submit" class="primary">+ Add Event</button>
+      </form>
+
+      <div id="scheduleList" class="schedule-list">
+        ${events.length ? events.map((ev, idx) => `
+          <div class="schedule-row">
+            <b>${esc(ev.date)}</b>
+            <small class="mono">${esc(ev.time || '')}</small>
+            <span><strong style="color:#fbbf24">[${esc(ev.subject || 'EE')}]</strong> ${esc(ev.title)}</span>
+            <button type="button" class="icon-btn" title="Delete event" onclick="window.deleteScheduleEvent(${idx})">×</button>
+          </div>
+        `).join('') : '<div class="empty">No scheduled study events yet. Add one above!</div>'}
+      </div>
+    </div>
+  </div>`;
+
+  const updateDisp = () => {
+    const m = String(Math.floor(pomodoroSeconds / 60)).padStart(2, '0');
+    const s = String(pomodoroSeconds % 60).padStart(2, '0');
+    if ($('pomodoroBig')) $('pomodoroBig').textContent = `${m}:${s}`;
+  };
+  updateDisp();
+
+  $('pomoToggleBtn').onclick = () => {
+    if (pomodoroRunning) {
+      clearInterval(pomodoroTimer);
+      pomodoroRunning = false;
+    } else {
+      pomodoroRunning = true;
+      pomodoroTimer = setInterval(() => {
+        if (pomodoroSeconds > 0) pomodoroSeconds--;
+        updateDisp();
+      }, 1000);
+    }
+  };
+  $('pomoShortBreakBtn').onclick = () => {
+    clearInterval(pomodoroTimer);
+    pomodoroRunning = false;
+    pomodoroSeconds = 300;
+    updateDisp();
+  };
+  $('pomoResetBtn').onclick = () => {
+    clearInterval(pomodoroTimer);
+    pomodoroRunning = false;
+    pomodoroSeconds = 1500;
+    updateDisp();
+  };
+
+  $('scheduleForm').onsubmit = e => {
+    e.preventDefault();
+    const date = $('schedDate').value;
+    const time = $('schedTime').value;
+    const title = $('schedTitle').value.trim();
+    const subject = $('schedSubject').value;
+    if (!date || !title) return;
+    const list = getStudyEvents();
+    list.push({ date, time, title, subject });
+    saveStudyEvents(list);
+    selectedCalDate = date;
+    toast('Study event added to calendar!');
+    renderStudyTools();
+  };
+}
+
+window.deleteScheduleEvent = idx => {
+  const list = getStudyEvents().sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  list.splice(idx, 1);
+  saveStudyEvents(list);
+  renderStudyTools();
+};
+
+/* ============================================================
+   FORMULAS & RESOURCES (Restored PDF / Document Upload & Download)
+   ============================================================ */
+async function renderResources() {
+  const ceo = isCeoAccount(user?.email, profile?.role);
+
+  content.innerHTML = `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div>
+        <h2>📘 Formulas &amp; Study Resources</h2>
+        <p class="muted" style="margin-top:4px">Organize and share reference materials by subject and topic.</p>
+      </div>
+    </div>
+
+    <form id="resourceUploadForm" class="resource-form">
+      <input id="resTitle" placeholder="Formula sheet title (e.g., EE Power Systems Formulas)" required>
+      <select id="resSubject">
+        <option value="EE">EE</option>
+        <option value="Math">Math</option>
+        <option value="ESAS">ESAS</option>
+        <option value="General">General</option>
+      </select>
+      <input id="resFile" type="file" accept=".pdf,.doc,.docx,image/*" required>
+      <button type="submit" class="primary">⬆ Upload Resource</button>
+    </form>
+
+    <div id="resourceList" style="margin-top:12px">Loading formula sheets…</div>
+  </div>`;
+
+  $('resourceUploadForm').onsubmit = async e => {
+    e.preventDefault();
+    const title = $('resTitle').value.trim();
+    const subject = $('resSubject').value;
+    const file = $('resFile').files?.[0];
+    if (!title || !file) return;
+
+    if (isDemoSession || !supabase) {
+      demoResources.unshift({
+        id: 'res-' + Date.now(),
+        title,
+        subject,
+        file_name: file.name,
+        file_url: URL.createObjectURL(file),
+        created_at: new Date().toISOString()
+      });
+      $('resourceUploadForm').reset();
+      toast('Formula PDF uploaded in preview mode!');
+      loadResourcesList(ceo);
+      return;
+    }
+
+    try {
+      const safeName = (file.name || 'formula.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = `${user.id}/${Date.now()}-${safeName}`;
+      const { error: upErr } = await supabase.storage
+        .from('study-resources')
+        .upload(path, file, { upsert: false, contentType: file.type || 'application/pdf' });
+      if (upErr) throw upErr;
+
+      const { data: urlData } = supabase.storage.from('study-resources').getPublicUrl(path);
+      const fileUrl = urlData?.publicUrl || '';
+
+      const { error: dbErr } = await supabase.from('study_resources').insert({
+        owner_id: user.id,
+        title,
+        subject,
+        file_name: file.name,
+        file_url: fileUrl,
+        mime_type: file.type || 'application/pdf',
+        file_size: file.size || 0
+      });
+      if (dbErr) throw dbErr;
+
+      $('resourceUploadForm').reset();
+      toast('Formula sheet uploaded successfully!');
+      loadResourcesList(ceo);
+    } catch (err) {
+      toast(`Upload error: ${err.message}`);
+    }
+  };
+
+  await loadResourcesList(ceo);
+}
+
+async function loadResourcesList(ceo) {
+  const listEl = $('resourceList');
+  if (!listEl) return;
+
+  let items = [];
+  if (isDemoSession || !supabase) {
+    items = demoResources;
+  } else {
+    const { data, error } = await supabase
+      .from('study_resources')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) {
+      listEl.innerHTML = `<div class="muted">${esc(error.message)}</div>`;
+      return;
+    }
+    items = data || [];
+  }
+
+  if (!items.length) {
+    listEl.innerHTML = '<div class="empty">No PDF formula sheets uploaded yet. Upload your first PDF above!</div>';
+    return;
+  }
+
+  listEl.innerHTML = items.map(r => `
+    <div class="resource-row">
+      <div style="display:flex;align-items:center;gap:12px;min-width:0">
+        ${subjectLogoSVG(r.subject || 'EE', 'subject-logo-md')}
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:15px">${esc(r.title)}</div>
+          <small>${esc(r.subject)} · ${esc(r.file_name)} · ${new Date(r.created_at).toLocaleDateString()}</small>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <a class="primary" href="${esc(r.file_url)}" target="_blank" rel="noopener" download="${esc(r.file_name)}">⬇ Open / Download</a>
+        ${(ceo || r.owner_id === user.id || isDemoSession) ? `<button type="button" class="icon-btn" title="Delete file" onclick="window.deleteResource('${esc(r.id)}')">×</button>` : ''}
+      </div>
+    </div>
+  `).join('');
+}
+
+window.deleteResource = async id => {
+  if (isDemoSession || !supabase) {
+    demoResources = demoResources.filter(r => r.id !== id);
+    toast('Removed formula sheet.');
+    loadResourcesList(true);
+    return;
+  }
+  const { error } = await supabase.from('study_resources').delete().eq('id', id);
+  if (error) return toast(error.message);
+  toast('Formula sheet deleted.');
+  loadResourcesList(isCeoAccount(user?.email, profile?.role));
+};
+
+/* ============================================================
+   STUDENT JOURNAL & ANNOUNCEMENT MAILBOX
+   ============================================================ */
+function journalStorageKey() { return `sejane-journal-${user?.id || 'guest'}`; }
+function renderJournal() {
+  const entries = JSON.parse(localStorage.getItem(journalStorageKey()) || '[]');
+  content.innerHTML = `<div class="card"><h2>Study Journal & Notes</h2><p class="muted">Keep private study reflections, plans, and notes organized by title or subject.</p><form id="journalForm" style="margin-top:14px"><label>Note title<input id="journalTitle" maxlength="100" required placeholder="e.g. AC Circuits — weekly reflection"></label><label>Topic / Category<input id="journalTopic" maxlength="60" placeholder="Math, ESAS, EE, Personal"></label><label>Your notes<textarea id="journalBody" rows="6" maxlength="12000" required placeholder="Write your notes here…"></textarea></label><button class="primary" type="submit">Save Note</button></form><div id="journalEntries" style="margin-top:18px"></div></div>`;
+  const list = $('journalEntries');
+  const draw = () => {
+    const rows = JSON.parse(localStorage.getItem(journalStorageKey()) || '[]');
+    const groups = rows.reduce((acc,n) => { const key=n.topic || 'General'; (acc[key] ||= []).push(n); return acc; }, {});
+    list.innerHTML = rows.length ? Object.entries(groups).map(([topic,notes]) => `<section style="margin:14px 0"><h3>${esc(topic)}</h3>${notes.map(n => `<article class="card" style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h4>${esc(n.title)}</h4><small class="muted">${new Date(n.updatedAt).toLocaleString()}</small></div><button class="secondary" type="button" onclick="window.deleteJournalNote('${n.id}')">Delete</button></div><p style="white-space:pre-wrap;margin-top:10px">${esc(n.body)}</p></article>`).join('')}</section>`).join('') : '<p class="muted">No notes yet. Create your first journal entry above.</p>';
+  };
+  $('journalForm').onsubmit = e => { e.preventDefault(); const rows=JSON.parse(localStorage.getItem(journalStorageKey())||'[]'); rows.unshift({id:'note-'+Date.now(),title:$('journalTitle').value.trim(),topic:$('journalTopic').value.trim(),body:$('journalBody').value.trim(),updatedAt:new Date().toISOString()}); localStorage.setItem(journalStorageKey(),JSON.stringify(rows)); $('journalForm').reset(); draw(); toast('Journal note saved.'); };
+  draw();
+}
+window.deleteJournalNote = id => { const rows=JSON.parse(localStorage.getItem(journalStorageKey())||'[]').filter(n=>n.id!==id); localStorage.setItem(journalStorageKey(),JSON.stringify(rows)); renderJournal(); };
+async function renderAnnouncements() {
+  const ceo = isCeoAccount(user?.email, profile?.role);
+  content.innerHTML = `<div class="card"><h2>Official Announcements</h2><p class="muted">A read-only mailbox for updates from the review center.</p>${ceo && supabase && !isDemoSession ? `<form id="announcementForm" style="margin-top:14px"><label>Announcement title<input id="announcementTitle" maxlength="140" required></label><label>Message<textarea id="announcementBody" rows="4" maxlength="6000" required></textarea></label><button class="primary" type="submit">Publish Announcement</button></form>` : ''}<div id="announcementList" style="margin-top:18px">Loading announcements…</div></div>`;
+  const list=$('announcementList');
+  const draw = async () => {
+    if (!supabase || isDemoSession) { list.innerHTML='<p class="muted">Announcements will appear here when the site is connected to Supabase.</p>'; return; }
+    const {data,error}=await supabase.from('announcements').select('id,title,body,created_at').order('created_at',{ascending:false}).limit(50);
+    list.innerHTML=error?`<p class="muted">${esc(error.message)} — run the announcements migration to enable this mailbox.</p>`:(data||[]).map(a=>`<article class="card" style="margin:10px 0"><h3>${esc(a.title)}</h3><small class="muted">${new Date(a.created_at).toLocaleString()}</small><p style="white-space:pre-wrap;margin-top:10px">${esc(a.body)}</p></article>`).join('')||'<p class="muted">No announcements have been published yet.</p>';
+  };
+  if (ceo && $('announcementForm')) $('announcementForm').onsubmit=async e=>{e.preventDefault();const {error}=await supabase.from('announcements').insert({author_id:user.id,title:$('announcementTitle').value.trim(),body:$('announcementBody').value.trim()});if(error)return toast(error.message);$('announcementForm').reset();toast('Announcement published.');draw();};
+  draw();
+}
+
+/* ============================================================
+   SETTINGS
+   ============================================================ */
+const FULL_THEMES = {
+  ocean: {
+    label: 'Midnight Ocean',
+    desc: 'Deep navy substation with cyan glow',
+    bgDeep: '#050914',
+    bgPanel: 'rgba(11, 18, 34, 0.90)',
+    bgCard: 'rgba(15, 24, 46, 0.94)',
+    textMain: '#f1f5f9',
+    textMuted: '#94a3b8'
+  },
+  midnight: {
+    label: 'Royal Midnight',
+    desc: 'Ultraviolet dark theme',
+    bgDeep: '#070414',
+    bgPanel: 'rgba(16, 11, 38, 0.92)',
+    bgCard: 'rgba(22, 16, 52, 0.94)',
+    textMain: '#f5f3ff',
+    textMuted: '#a78bfa'
+  },
+  emeraldDark: {
+    label: 'Substation Emerald',
+    desc: 'Dark carbon-green tactical theme',
+    bgDeep: '#04120e',
+    bgPanel: 'rgba(8, 28, 22, 0.92)',
+    bgCard: 'rgba(11, 38, 30, 0.94)',
+    textMain: '#ecfdf5',
+    textMuted: '#6ee7b7'
+  },
+};
+
+const THEME_ACCENTS = {
+  cyan: { label: 'Ocean Cyan', main: '#00d9e8', soft: '#38bdf8', border: 'rgba(0,217,232,.42)' },
+  blue: { label: 'Electric Blue', main: '#3b82f6', soft: '#60a5fa', border: 'rgba(59,130,246,.42)' },
+  violet: { label: 'Violet', main: '#a78bfa', soft: '#c4b5fd', border: 'rgba(167,139,250,.42)' },
+  emerald: { label: 'Emerald', main: '#10b981', soft: '#34d399', border: 'rgba(16,185,129,.42)' },
+  rose: { label: 'Rose', main: '#fb7185', soft: '#fda4af', border: 'rgba(251,113,133,.42)' }
+};
+
+let activeFullTheme = localStorage.getItem('sejane-full-theme') || 'ocean';
+if (!['ocean', 'midnight', 'emeraldDark'].includes(activeFullTheme)) activeFullTheme = 'ocean';
+let featureAccent = localStorage.getItem('sejane-accent') || 'cyan';
+
+function applyFeatureTheme() {
+  const base = FULL_THEMES[activeFullTheme] || FULL_THEMES.ocean;
+  const accent = THEME_ACCENTS[featureAccent] || THEME_ACCENTS.cyan;
+  const root = document.documentElement;
+  root.dataset.theme = activeFullTheme;
+  root.style.setProperty('--bg-deep', base.bgDeep);
+  root.style.setProperty('--bg-panel', base.bgPanel);
+  root.style.setProperty('--bg-card', base.bgCard);
+  root.style.setProperty('--text-main', base.textMain);
+  root.style.setProperty('--text-muted', base.textMuted);
+  root.style.setProperty('--cyan', accent.main);
+  root.style.setProperty('--cyan-soft', accent.soft);
+  root.style.setProperty('--primary', accent.main);
+  root.style.setProperty('--border-bright', accent.border);
+  localStorage.setItem('sejane-full-theme', activeFullTheme);
+  localStorage.setItem('sejane-accent', featureAccent);
+}
+applyFeatureTheme();
+
+function renderSettings() {
+  content.innerHTML = `<div class="card" style="max-width:740px;margin:0 auto">
+    <h2>Appearance &amp; Exam Settings</h2>
+    <p class="muted" style="margin:6px 0 14px">Select a full interface theme and accent color to update the entire workspace.</p>
+
+    <h3 style="font-size:15px;margin-bottom:10px">1. Full Workspace Theme</h3>
+    <div id="fullThemeGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px">
+      ${Object.entries(FULL_THEMES).map(([key, t]) => `
+        <button type="button" class="theme-choice ${activeFullTheme === key ? 'selected' : ''}" data-full-theme="${key}" style="padding:12px;text-align:left">
+          <div style="height:22px;border-radius:8px;background:${t.bgDeep};border:1px solid rgba(148,163,184,0.35);margin-bottom:8px"></div>
+          <strong>${t.label}</strong>
+          <small style="display:block;color:var(--text-muted);margin-top:2px">${t.desc}</small>
+        </button>
+      `).join('')}
+    </div>
+
+    <h3 style="font-size:15px;margin-bottom:10px">2. Accent Color</h3>
+    <div class="theme-grid" id="accentThemeGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px;margin:10px 0 18px">
+      ${Object.entries(THEME_ACCENTS).map(([key, a]) => `
+        <button type="button" class="theme-choice ${featureAccent === key ? 'selected' : ''}" data-accent="${key}" style="min-height:78px;padding:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px">
+          <span style="width:28px;height:28px;border-radius:50%;background:${a.main}"></span>
+          <strong>${a.label}</strong>
+          <small>${featureAccent === key ? '✓ Selected' : 'Tap to select'}</small>
+        </button>
+      `).join('')}
+    </div>
+
+    <label>Target Board Exam Date<input id="settingsExamDate" type="date" value="${esc(profile?.board_exam_date || localStorage.getItem('sejane-board-exam-date') || '')}"></label>
+    <button type="button" class="primary" style="margin-top:10px" onclick="window.saveExamSettings()">Save Settings</button>
+  </div>`;
+
+  $('fullThemeGrid').onclick = e => {
+    const btn = e.target.closest('[data-full-theme]');
+    if (!btn) return;
+    window.setFullTheme(btn.dataset.fullTheme);
+  };
+  $('accentThemeGrid').onclick = e => {
+    const btn = e.target.closest('[data-accent]');
+    if (!btn) return;
+    window.setTheme(btn.dataset.accent);
+  };
+}
+
+window.setFullTheme = (themeKey = 'ocean') => {
+  activeFullTheme = FULL_THEMES[themeKey] ? themeKey : 'ocean';
+  applyFeatureTheme();
+  renderSettings();
+  toast(`${FULL_THEMES[activeFullTheme].label} theme applied!`);
+};
+
+window.setTheme = (accent = 'cyan') => {
+  featureAccent = THEME_ACCENTS[accent] ? accent : 'cyan';
+  applyFeatureTheme();
+  renderSettings();
+  toast(`${THEME_ACCENTS[featureAccent].label} accent applied!`);
+};
+
+window.saveExamSettings = () => {
+  const d = $('settingsExamDate')?.value;
+  if (d) localStorage.setItem('sejane-board-exam-date', d);
+  toast('Settings saved!');
+};
+
+
+// Preserve in-progress page fields when switching tabs or restoring the page.
+const PAGE_DRAFT_KEY = 'sejane-page-draft-v1';
+function savePageDraft() {
+  try {
+    const fields = [...document.querySelectorAll('#content input, #content textarea, #content select')]
+      .filter(el => el.id && el.type !== 'file' && el.type !== 'password')
+      .map(el => [el.id, el.type === 'checkbox' ? el.checked : el.value]);
+    sessionStorage.setItem(PAGE_DRAFT_KEY, JSON.stringify({ userId: user?.id || 'guest', view: currentView, fields, scrollY: window.scrollY, savedAt: Date.now() }));
+  } catch (_) {}
+}
+function restorePageDraft() {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(PAGE_DRAFT_KEY) || 'null');
+    if (!d || d.userId !== (user?.id || 'guest') || d.view !== currentView) return;
+    for (const [id, value] of d.fields || []) {
+      const el = document.getElementById(id); if (!el || el.type === 'file') continue;
+      if (el.type === 'checkbox') el.checked = !!value; else el.value = value;
+    }
+  } catch (_) {}
+}
+document.addEventListener('input', e => { if (e.target.closest('#content')) savePageDraft(); });
+document.addEventListener('change', e => { if (e.target.closest('#content')) savePageDraft(); });
+document.addEventListener('visibilitychange', () => {
+  savePageDraft();
+  if (document.visibilityState === 'hidden') savePracticeSession();
+});
+window.addEventListener('pagehide', () => {
+  savePageDraft();
+  savePracticeSession();
+});
+window.addEventListener('beforeunload', () => {
+  savePageDraft();
+  savePracticeSession();
+});
+
+// Bootstrapping (guarded against mobile CP file-picker tab switches resetting uploads)
+let bootedUserId = null;
+if (!supabase) {
+  showAuth();
+  $('authMessage').textContent = 'Supabase client not active; click "Launch Preview / Offline Study Mode" to explore.';
+} else {
+  try {
+    supabase.auth.onAuthStateChange((event, session) => {
+      if (session?.user) {
+        isDemoSession = false;
+        if (bootedUserId !== session.user.id || event === 'SIGNED_IN') {
+          if (bootedUserId === session.user.id && document.querySelector('input[type="file"]')) return;
+          bootedUserId = session.user.id;
+          startApp(session.user);
+        }
+      } else if (!isDemoSession) {
+        bootedUserId = null;
+        showAuth();
+      }
+    });
+    supabase.auth.getSession().then(({ data }) => {
+      if (data?.session?.user) {
+        isDemoSession = false;
+        if (bootedUserId !== data.session.user.id) {
+          bootedUserId = data.session.user.id;
+          startApp(data.session.user);
+        }
+      } else if (!isDemoSession) {
+        showAuth();
+      }
+    }).catch(() => {
+      if (!isDemoSession) showAuth();
+    });
+  } catch (_authErr) {
+    showAuth();
+  }
+}
+
+/* ============================================================
+   GLOBAL RESPONSIVE CLICK RIPPLE ANIMATION
+   ============================================================ */
+document.addEventListener('pointerdown', e => {
+  const target = e.target.closest('.navitem, button.primary, button.secondary, .fb-menu-tile, .game-choice-btn, .filter-pill, .subtopic-chip, .theme-choice, .menu-bar-btn, .demo-btn, .logout, .tab, .arcade-tab-btn');
+  if (!target || target.disabled) return;
+  const rect = target.getBoundingClientRect();
+  const size = Math.max(rect.width, rect.height);
+  const ripple = document.createElement('span');
+  ripple.className = 'click-ripple';
+  ripple.style.width = ripple.style.height = `${size}px`;
+  ripple.style.left = `${e.clientX - rect.left - size / 2}px`;
+  ripple.style.top = `${e.clientY - rect.top - size / 2}px`;
+  target.appendChild(ripple);
+  setTimeout(() => ripple.remove(), 550);
+});
+
+/* ============================================================
+   MULTIPLAYER GAMES ARENA (TETRIS BATTLE, SHOOTING, BRAIN, QUIZ & CHESS)
+   ============================================================ */
+let activeArcadeTab = 'quizchess';
+let mpGameChannel = null;
+let tetrisLoop = null;
+let shooterLoop = null;
+let brainLoop = null;
+
+function cleanupArcadeLoops() {
+  if (tetrisLoop) { clearInterval(tetrisLoop); tetrisLoop = null; }
+  if (shooterLoop) { cancelAnimationFrame(shooterLoop); shooterLoop = null; }
+  if (brainLoop) { clearInterval(brainLoop); brainLoop = null; }
+  if (mpGameChannel && supabase) {
+    try { supabase.removeChannel(mpGameChannel); } catch (_e) {}
+    mpGameChannel = null;
+  }
+}
+
+function renderGamesArena() {
+  cleanupArcadeLoops();
+  const peopleList = allPeople.length ? allPeople : SEED_PEOPLE.filter(p => p.id !== user.id);
+  const defaultRoom = `ROOM-${String(user?.id || 'REE').slice(0, 4).toUpperCase()}`;
+
+  content.innerHTML = `<div class="feature-page">
+    <div class="card game-arena-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div>
+          <span class="mono" style="color:#f59e0b;font-size:11px;font-weight:800">⚡ MULTIPLAYER REVIEW CHALLENGE</span>
+          <h2 style="font-size:22px;margin-top:2px">📝 Quiz Challenge Arena</h2>
+          <p class="muted" style="margin-top:5px">Practice with randomly selected questions from your chosen public question bank.</p>
+        </div>
+        <span class="scada-pill">1v1 · TEAM QUIZ</span>
+      </div>
+      <div id="arcadeStage"></div>
+    </div>
+  </div>`;
+
+  renderQuizAndChessTab($('arcadeStage'), peopleList);
+}
+
+window.switchArcadeTab = tab => {
+  activeArcadeTab = tab;
+  renderGamesArena();
+};
+
+function joinRealtimeGameRoom(roomCode, onEvent) {
+  if (mpGameChannel && supabase) {
+    try { supabase.removeChannel(mpGameChannel); } catch (_e) {}
+    mpGameChannel = null;
+  }
+  const statusEl = $('mpRoomStatus');
+  if (isDemoSession || !supabase) {
+    if (statusEl) statusEl.textContent = `🟡 Room ${roomCode} (Local / Practice Bot Active)`;
+    return null;
+  }
+  mpGameChannel = supabase.channel(`sejane-arcade-${roomCode}`, {
+    config: { broadcast: { self: false }, presence: { key: user.id } }
+  });
+  mpGameChannel
+    .on('broadcast', { event: 'game_event' }, ({ payload }) => {
+      if (payload && payload.senderId !== user.id) onEvent(payload);
+    })
+    .on('presence', { event: 'sync' }, () => {
+      const members = Object.keys(mpGameChannel.presenceState()).length;
+      if (statusEl) statusEl.textContent = `🟢 Room ${roomCode} · ${members} Player(s) Connected Live`;
+    })
+    .subscribe(async status => {
+      if (status === 'SUBSCRIBED') {
+        await mpGameChannel.track({ user_id: user.id, name: profile?.display_name || 'Player' });
+        if (statusEl) statusEl.textContent = `🟢 Connected to Room ${roomCode}`;
+      }
+    });
+  return mpGameChannel;
+}
+
+function sendRoomEvent(payload) {
+  if (!mpGameChannel) return;
+  mpGameChannel.send({
+    type: 'broadcast',
+    event: 'game_event',
+    payload: { ...payload, senderId: user.id, senderName: profile?.display_name || 'Friend' }
+  });
+}
+
+window.inviteFriendToRoom = (friendId, gameName, roomCode) => {
+  if (!friendId) return toast('Select a friend first to send an invite.');
+  const msg = `🎮 Challenge Invite! Join my ${gameName} room now — Room Code: ${roomCode}`;
+  if (isDemoSession || !supabase) {
+    demoMessages.push({
+      id: 'm-' + Date.now(),
+      sender_id: user.id,
+      receiver_id: friendId,
+      body: msg,
+      created_at: new Date().toISOString()
+    });
+    toast(`Invite sent with Room Code ${roomCode}!`);
+    return;
+  }
+  supabase.from('messages').insert({
+    sender_id: user.id,
+    receiver_id: friendId,
+    body: msg
+  }).then(({ error }) => {
+    toast(error ? error.message : `Invite sent to friend! Room Code: ${roomCode}`);
+  });
+};
+
+/* ---------------- 1. MULTIPLAYER TETRIS BATTLE ---------------- */
+function renderTetrisBattle(host, peopleList, defaultRoom) {
+  host.innerHTML = `
+    <div class="mp-room-bar">
+      <input id="mpRoomInput" value="${esc(defaultRoom)}" placeholder="Room Code" style="max-width:160px;margin:0">
+      <button type="button" class="primary" id="mpJoinBtn">🔗 Connect Room</button>
+      <select id="mpInviteFriend" style="max-width:210px;margin:0">
+        <option value="">-- Invite Friend --</option>
+        ${peopleList.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)}</option>`).join('')}
+      </select>
+      <button type="button" class="primary" style="background:linear-gradient(135deg,#059669,#10b981);color:#04110b" id="mpSendInviteBtn">📨 Send Invite</button>
+      <span id="mpRoomStatus" class="mono" style="font-size:12px;color:var(--cyan);margin-left:auto">Enter Room Code &amp; Connect</span>
+    </div>
+
+    <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
+      <button type="button" class="primary" id="startTetrisBtn">▶ Start / Restart Tetris Battle</button>
+    </div>
+
+    <div class="tetris-stage">
+      <div class="tetris-board-wrap">
+        <div class="mono cyan" style="font-weight:800">YOU (${esc(profile?.display_name || 'Player 1')})</div>
+        <div class="mono" style="font-size:13px;margin-top:4px">Score: <b id="myTetrisScore">0</b> · Lines: <b id="myTetrisLines">0</b></div>
+        <canvas id="myTetrisCanvas" class="tetris-canvas" width="220" height="400"></canvas>
+        <div class="touch-pad">
+          <button type="button" id="tLeft">◀</button>
+          <button type="button" id="tRotate">↻</button>
+          <button type="button" id="tRight">▶</button>
+          <button type="button" id="tDrop">⬇ Drop</button>
+        </div>
+      </div>
+
+      <div style="text-align:center;align-self:center">
+        <div class="mono amber" style="font-size:22px;font-weight:900">VS</div>
+        <p class="muted" style="max-width:130px;margin-top:6px">Clear 2+ lines to send garbage rows to your friend!</p>
+      </div>
+
+      <div class="tetris-board-wrap">
+        <div class="mono amber" style="font-weight:800" id="oppTetrisName">OPPONENT / LIVE RIVAL</div>
+        <div class="mono" style="font-size:13px;margin-top:4px">Score: <b id="oppTetrisScore">0</b> · Lines: <b id="oppTetrisLines">0</b></div>
+        <canvas id="oppTetrisCanvas" class="tetris-canvas" width="220" height="400"></canvas>
+        <div class="muted" style="font-size:11px;margin-top:8px">Arrows / WASD to Move &amp; Rotate · Space to Hard Drop</div>
+      </div>
+    </div>
+  `;
+
+  const COLS = 10, ROWS = 20, BLOCK = 20;
+  const COLORS = [null, '#00f0ff', '#f59e0b', '#10b981', '#a855f7', '#ef4444', '#3b82f6', '#eab308'];
+  const SHAPES = [
+    [],
+    [[1,1,1,1]],
+    [[2,0,0],[2,2,2]],
+    [[0,0,3],[3,3,3]],
+    [[4,4],[4,4]],
+    [[0,5,5],[5,5,0]],
+    [[0,6,0],[6,6,6]],
+    [[7,7,0],[0,7,7]]
+  ];
+
+  const myCtx = $('myTetrisCanvas').getContext('2d');
+  const oppCtx = $('oppTetrisCanvas').getContext('2d');
+
+  let board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+  let oppBoard = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+  let piece = null, px = 3, py = 0, score = 0, lines = 0, alive = false, hasRemoteOpp = false;
+
+  function drawMatrix(ctx, grid, activePiece = null, ax = 0, ay = 0) {
+    ctx.fillStyle = '#040814';
+    ctx.fillRect(0, 0, COLS * BLOCK, ROWS * BLOCK);
+    ctx.strokeStyle = 'rgba(56,189,248,0.08)';
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        ctx.strokeRect(c * BLOCK, r * BLOCK, BLOCK, BLOCK);
+        if (grid[r][c]) {
+          ctx.fillStyle = COLORS[grid[r][c]] || '#38bdf8';
+          ctx.fillRect(c * BLOCK + 1, r * BLOCK + 1, BLOCK - 2, BLOCK - 2);
+        }
+      }
+    }
+    if (activePiece) {
+      activePiece.forEach((row, r) => row.forEach((val, c) => {
+        if (val) {
+          ctx.fillStyle = COLORS[val];
+          ctx.fillRect((ax + c) * BLOCK + 1, (ay + r) * BLOCK + 1, BLOCK - 2, BLOCK - 2);
+        }
+      }));
+    }
+  }
+
+  function collide(grid, p, ox, oy) {
+    for (let r = 0; r < p.length; r++) {
+      for (let c = 0; c < p[r].length; c++) {
+        if (!p[r][c]) continue;
+        const nx = ox + c, ny = oy + r;
+        if (nx < 0 || nx >= COLS || ny >= ROWS || (ny >= 0 && grid[ny][nx])) return true;
+      }
+    }
+    return false;
+  }
+
+  function spawnPiece() {
+    const id = 1 + Math.floor(Math.random() * 7);
+    piece = SHAPES[id].map(r => [...r]);
+    px = Math.floor((COLS - piece[0].length) / 2);
+    py = 0;
+    if (collide(board, piece, px, py)) {
+      alive = false;
+      clearInterval(tetrisLoop);
+      toast('Game Over! Click Start / Restart Tetris Battle to play again.');
+      sendRoomEvent({ game: 'tetris', type: 'gameover', score, lines });
+    }
+  }
+
+  function addGarbage(count) {
+    for (let i = 0; i < count; i++) {
+      board.shift();
+      const hole = Math.floor(Math.random() * COLS);
+      const row = Array.from({ length: COLS }, (_, c) => (c === hole ? 0 : 5));
+      board.push(row);
+    }
+    toast(`⚠️ Incoming attack! +${count} garbage line(s)!`);
+  }
+
+  function syncBoard() {
+    if ($('myTetrisScore')) $('myTetrisScore').textContent = score;
+    if ($('myTetrisLines')) $('myTetrisLines').textContent = lines;
+    drawMatrix(myCtx, board, piece, px, py);
+    sendRoomEvent({ game: 'tetris', type: 'state', board, score, lines });
+  }
+
+  function lockPiece() {
+    piece.forEach((row, r) => row.forEach((val, c) => {
+      if (val && py + r >= 0) board[py + r][px + c] = val;
+    }));
+    let cleared = 0;
+    for (let r = ROWS - 1; r >= 0; r--) {
+      if (board[r].every(v => v !== 0)) {
+        board.splice(r, 1);
+        board.unshift(Array(COLS).fill(0));
+        cleared++;
+        r++;
+      }
+    }
+    if (cleared > 0) {
+      lines += cleared;
+      score += cleared * 100 * cleared;
+      if (cleared >= 2) {
+        sendRoomEvent({ game: 'tetris', type: 'attack', garbage: cleared - 1 });
+      }
+    }
+    spawnPiece();
+    syncBoard();
+  }
+
+  function stepDown() {
+    if (!alive) return;
+    if (!collide(board, piece, px, py + 1)) py++;
+    else lockPiece();
+    drawMatrix(myCtx, board, piece, px, py);
+    if (!hasRemoteOpp) {
+      if (Math.random() < 0.25) {
+        const rc = Math.floor(Math.random() * COLS);
+        for (let r = ROWS - 1; r >= 4; r--) {
+          if (!oppBoard[r][rc]) { oppBoard[r][rc] = 1 + (r % 6); break; }
+        }
+        drawMatrix(oppCtx, oppBoard);
+      }
+    }
+  }
+
+  function rotateMatrix(m) {
+    return m[0].map((_, i) => m.map(row => row[i]).reverse());
+  }
+
+  const onKey = e => {
+    if (!alive || activeArcadeTab !== 'tetris' || !$('myTetrisCanvas')) return;
+    if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', ' '].includes(e.key)) e.preventDefault();
+    if ((e.key === 'ArrowLeft' || e.key === 'a') && !collide(board, piece, px - 1, py)) px--;
+    else if ((e.key === 'ArrowRight' || e.key === 'd') && !collide(board, piece, px + 1, py)) px++;
+    else if (e.key === 'ArrowDown' || e.key === 's') stepDown();
+    else if (e.key === 'ArrowUp' || e.key === 'w') {
+      const rot = rotateMatrix(piece);
+      if (!collide(board, rot, px, py)) piece = rot;
+    } else if (e.key === ' ') {
+      while (!collide(board, piece, px, py + 1)) py++;
+      lockPiece();
+      return;
+    }
+    drawMatrix(myCtx, board, piece, px, py);
+  };
+  window.removeEventListener('keydown', window._tetrisKeyHandler);
+  window._tetrisKeyHandler = onKey;
+  window.addEventListener('keydown', onKey);
+
+  $('tLeft').onclick = () => { if (alive && !collide(board, piece, px - 1, py)) { px--; drawMatrix(myCtx, board, piece, px, py); } };
+  $('tRight').onclick = () => { if (alive && !collide(board, piece, px + 1, py)) { px++; drawMatrix(myCtx, board, piece, px, py); } };
+  $('tRotate').onclick = () => { if (alive) { const r = rotateMatrix(piece); if (!collide(board, r, px, py)) { piece = r; drawMatrix(myCtx, board, piece, px, py); } } };
+  $('tDrop').onclick = () => { if (alive) { while (!collide(board, piece, px, py + 1)) py++; lockPiece(); } };
+
+  const connectRoom = () => {
+    const code = ($('mpRoomInput').value.trim() || defaultRoom).toUpperCase();
+    joinRealtimeGameRoom(code, ev => {
+      if (ev.game !== 'tetris') return;
+      hasRemoteOpp = true;
+      if ($('oppTetrisName')) $('oppTetrisName').textContent = `${ev.senderName} (LIVE)`;
+      if (ev.type === 'state') {
+        oppBoard = ev.board || oppBoard;
+        if ($('oppTetrisScore')) $('oppTetrisScore').textContent = ev.score || 0;
+        if ($('oppTetrisLines')) $('oppTetrisLines').textContent = ev.lines || 0;
+        drawMatrix(oppCtx, oppBoard);
+      } else if (ev.type === 'attack' && alive) {
+        addGarbage(ev.garbage || 1);
+        drawMatrix(myCtx, board, piece, px, py);
+      } else if (ev.type === 'gameover') {
+        toast(`🏆 ${ev.senderName} topped out! You win Tetris Battle!`);
+      }
+    });
+  };
+
+  $('mpJoinBtn').onclick = connectRoom;
+  $('mpSendInviteBtn').onclick = () => {
+    const code = ($('mpRoomInput').value.trim() || defaultRoom).toUpperCase();
+    connectRoom();
+    window.inviteFriendToRoom($('mpInviteFriend').value, 'Tetris Battle', code);
+  };
+
+  $('startTetrisBtn').onclick = () => {
+    connectRoom();
+    board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+    oppBoard = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+    score = 0; lines = 0; alive = true;
+    spawnPiece();
+    syncBoard();
+    drawMatrix(oppCtx, oppBoard);
+    if (tetrisLoop) clearInterval(tetrisLoop);
+    tetrisLoop = setInterval(stepDown, 520);
+  };
+
+  drawMatrix(myCtx, board);
+  drawMatrix(oppCtx, oppBoard);
+}
+
+/* ---------------- 2. MULTIPLAYER SHOOTING ARENA ---------------- */
+function renderShootingArena(host, peopleList, defaultRoom) {
+  host.innerHTML = `
+    <div class="mp-room-bar">
+      <input id="mpRoomInput" value="${esc(defaultRoom)}" placeholder="Room Code" style="max-width:160px;margin:0">
+      <button type="button" class="primary" id="mpJoinBtn">🔗 Connect Arena</button>
+      <select id="mpInviteFriend" style="max-width:210px;margin:0">
+        <option value="">-- Invite Friend --</option>
+        ${peopleList.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)}</option>`).join('')}
+      </select>
+      <button type="button" class="primary" style="background:linear-gradient(135deg,#059669,#10b981);color:#04110b" id="mpSendInviteBtn">📨 Send Invite</button>
+      <span id="mpRoomStatus" class="mono" style="font-size:12px;color:var(--cyan);margin-left:auto">Ready for 1v1 Blaster Duel</span>
+    </div>
+
+    <div class="game-hud" style="max-width:720px;margin:0 auto 10px">
+      <div class="game-hud-box"><div class="game-hud-label">YOUR HP</div><div class="game-hud-val" id="myShooterHp" style="color:#10b981">100</div></div>
+      <div class="game-hud-box"><div class="game-hud-label">YOUR KILLS</div><div class="game-hud-val" id="myShooterKills">0</div></div>
+      <div class="game-hud-box"><div class="game-hud-label">RIVAL HP</div><div class="game-hud-val" id="oppShooterHp" style="color:#ef4444">100</div></div>
+      <div class="game-hud-box"><div class="game-hud-label">RIVAL KILLS</div><div class="game-hud-val" id="oppShooterKills">0</div></div>
+    </div>
+
+    <canvas id="shooterCanvas" class="shooter-canvas" width="720" height="400"></canvas>
+    <div class="touch-pad">
+      <button type="button" id="sLeft">◀ Left</button>
+      <button type="button" id="sUp">▲ Up</button>
+      <button type="button" id="sDown">▼ Down</button>
+      <button type="button" id="sRight">▶ Right</button>
+      <button type="button" id="sFire" style="background:rgba(245,158,11,0.28);border-color:#f59e0b">🔥 FIRE</button>
+    </div>
+    <p class="muted" style="text-align:center;margin-top:8px">Move with <b>WASD / Arrow Keys</b> · Aim &amp; Shoot with <b>Mouse Click</b> or <b>Space / Fire</b>.</p>
+  `;
+
+  const canvas = $('shooterCanvas');
+  const ctx = canvas.getContext('2d');
+  const me = { x: 110, y: 200, hp: 100, kills: 0 };
+  const opp = { x: 610, y: 200, hp: 100, kills: 0, name: 'Arena Bot', isRemote: false };
+  let bullets = [];
+  const keys = {};
+
+  const connectRoom = () => {
+    const code = ($('mpRoomInput').value.trim() || defaultRoom).toUpperCase();
+    joinRealtimeGameRoom(code, ev => {
+      if (ev.game !== 'shooter') return;
+      opp.isRemote = true;
+      opp.name = ev.senderName || 'Friend';
+      if (ev.type === 'pos') {
+        opp.x = 720 - ev.x;
+        opp.y = ev.y;
+        opp.hp = ev.hp;
+        opp.kills = ev.kills;
+      } else if (ev.type === 'shoot') {
+        bullets.push({ x: 720 - ev.x, y: ev.y, vx: -ev.vx, vy: ev.vy, owner: 'opp' });
+      }
+    });
+  };
+
+  $('mpJoinBtn').onclick = connectRoom;
+  $('mpSendInviteBtn').onclick = () => {
+    const code = ($('mpRoomInput').value.trim() || defaultRoom).toUpperCase();
+    connectRoom();
+    window.inviteFriendToRoom($('mpInviteFriend').value, 'Shooting Duel', code);
+  };
+
+  function fireBullet(fromMe = true, tx = opp.x, ty = opp.y) {
+    const src = fromMe ? me : opp;
+    const ang = Math.atan2(ty - src.y, tx - src.x);
+    const speed = 7.5;
+    const b = { x: src.x + Math.cos(ang) * 20, y: src.y + Math.sin(ang) * 20, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, owner: fromMe ? 'me' : 'opp' };
+    bullets.push(b);
+    if (fromMe) sendRoomEvent({ game: 'shooter', type: 'shoot', x: me.x, y: me.y, vx: b.vx, vy: b.vy });
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    fireBullet(true, (e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY);
+  });
+
+  $('sLeft').onclick = () => { me.x = Math.max(24, me.x - 24); };
+  $('sRight').onclick = () => { me.x = Math.min(696, me.x + 24); };
+  $('sUp').onclick = () => { me.y = Math.max(24, me.y - 24); };
+  $('sDown').onclick = () => { me.y = Math.min(376, me.y + 24); };
+  $('sFire').onclick = () => fireBullet(true, opp.x, opp.y);
+
+  const kd = e => { keys[e.key.toLowerCase()] = true; if (e.key === ' ' && activeArcadeTab === 'shooter') { e.preventDefault(); fireBullet(true, opp.x, opp.y); } };
+  const ku = e => { keys[e.key.toLowerCase()] = false; };
+  window.removeEventListener('keydown', window._shooterKd);
+  window.removeEventListener('keyup', window._shooterKu);
+  window._shooterKd = kd; window._shooterKu = ku;
+  window.addEventListener('keydown', kd);
+  window.addEventListener('keyup', ku);
+
+  let frame = 0;
+  function loop() {
+    if (activeArcadeTab !== 'shooter' || !$('shooterCanvas')) return;
+    frame++;
+    if (keys['w'] || keys['arrowup']) me.y = Math.max(22, me.y - 3.6);
+    if (keys['s'] || keys['arrowdown']) me.y = Math.min(378, me.y + 3.6);
+    if (keys['a'] || keys['arrowleft']) me.x = Math.max(22, me.x - 3.6);
+    if (keys['d'] || keys['arrowright']) me.x = Math.min(698, me.x + 3.6);
+
+    if (!opp.isRemote) {
+      opp.y += Math.sin(frame * 0.04) * 2.4;
+      if (frame % 55 === 0) fireBullet(false, me.x, me.y);
+    } else if (frame % 4 === 0) {
+      sendRoomEvent({ game: 'shooter', type: 'pos', x: me.x, y: me.y, hp: me.hp, kills: me.kills });
+    }
+
+    ctx.clearRect(0, 0, 720, 400);
+    ctx.fillStyle = 'rgba(56,189,248,0.12)';
+    ctx.fillRect(345, 70, 30, 90);
+    ctx.fillRect(345, 240, 30, 90);
+
+    for (let i = bullets.length - 1; i >= 0; i--) {
+      const b = bullets[i];
+      b.x += b.vx; b.y += b.vy;
+      if (b.x < 0 || b.x > 720 || b.y < 0 || b.y > 400 || (b.x > 345 && b.x < 375 && ((b.y > 70 && b.y < 160) || (b.y > 240 && b.y < 330)))) {
+        bullets.splice(i, 1);
+        continue;
+      }
+      if (b.owner === 'me' && Math.hypot(b.x - opp.x, b.y - opp.y) < 20) {
+        bullets.splice(i, 1);
+        opp.hp -= 15;
+        if (opp.hp <= 0) { opp.hp = 100; me.kills++; toast('🎯 Direct hit! +1 Elimination!'); }
+        continue;
+      }
+      if (b.owner === 'opp' && Math.hypot(b.x - me.x, b.y - me.y) < 20) {
+        bullets.splice(i, 1);
+        me.hp -= 15;
+        if (me.hp <= 0) { me.hp = 100; opp.kills++; toast('💥 You were tagged! Respawned.'); }
+        continue;
+      }
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = b.owner === 'me' ? '#00f0ff' : '#f59e0b';
+      ctx.fill();
+    }
+
+    ctx.beginPath(); ctx.arc(me.x, me.y, 16, 0, Math.PI * 2);
+    ctx.fillStyle = '#00f0ff'; ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 11px Inter'; ctx.textAlign = 'center';
+    ctx.fillText('YOU', me.x, me.y - 22);
+
+    ctx.beginPath(); ctx.arc(opp.x, opp.y, 16, 0, Math.PI * 2);
+    ctx.fillStyle = '#ef4444'; ctx.fill();
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillText(opp.name, opp.x, opp.y - 22);
+
+    if ($('myShooterHp')) $('myShooterHp').textContent = me.hp;
+    if ($('myShooterKills')) $('myShooterKills').textContent = me.kills;
+    if ($('oppShooterHp')) $('oppShooterHp').textContent = opp.hp;
+    if ($('oppShooterKills')) $('oppShooterKills').textContent = opp.kills;
+
+    shooterLoop = requestAnimationFrame(loop);
+  }
+  loop();
+}
+
+/* ---------------- 3. MULTIPLAYER BRAIN GAMES ---------------- */
+function renderBrainGames(host, peopleList, defaultRoom) {
+  host.innerHTML = `
+    <div class="mp-room-bar">
+      <input id="mpRoomInput" value="${esc(defaultRoom)}" placeholder="Room Code" style="max-width:160px;margin:0">
+      <button type="button" class="primary" id="mpJoinBtn">🔗 Connect Brain Room</button>
+      <select id="mpInviteFriend" style="max-width:210px;margin:0">
+        <option value="">-- Invite Friend --</option>
+        ${peopleList.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)}</option>`).join('')}
+      </select>
+      <button type="button" class="primary" style="background:linear-gradient(135deg,#059669,#10b981);color:#04110b" id="mpSendInviteBtn">📨 Send Invite</button>
+      <span id="mpRoomStatus" class="mono" style="font-size:12px;color:var(--cyan);margin-left:auto">60-Second Rapid Brain Sprint</span>
+    </div>
+
+    <div class="game-hud" style="max-width:680px;margin:0 auto">
+      <div class="game-hud-box"><div class="game-hud-label">TIME LEFT</div><div class="game-hud-val" id="brainTimer" style="color:#f59e0b">60s</div></div>
+      <div class="game-hud-box"><div class="game-hud-label">YOUR SCORE</div><div class="game-hud-val" id="myBrainScore">0</div></div>
+      <div class="game-hud-box"><div class="game-hud-label">STREAK</div><div class="game-hud-val" id="myBrainStreak" style="color:#10b981">0🔥</div></div>
+      <div class="game-hud-box"><div class="game-hud-label" id="oppBrainLabel">RIVAL SCORE</div><div class="game-hud-val" id="oppBrainScore">0</div></div>
+    </div>
+
+    <div class="brain-stage">
+      <span class="mono cyan" style="font-size:11px;font-weight:800" id="brainCategory">MENTAL ARITHMETIC &amp; LOGIC</span>
+      <div class="brain-prompt" id="brainPrompt">Click Start Brain Sprint!</div>
+      <div class="game-choices-grid" id="brainChoices"></div>
+      <button type="button" class="primary" style="margin-top:16px" id="startBrainBtn">🧠 Start 60s Brain Battle</button>
+    </div>
+  `;
+
+  let myScore = 0, oppScore = 0, streak = 0, timeLeft = 60, currentAns = null, running = false;
+
+  const connectRoom = () => {
+    const code = ($('mpRoomInput').value.trim() || defaultRoom).toUpperCase();
+    joinRealtimeGameRoom(code, ev => {
+      if (ev.game !== 'brain') return;
+      oppScore = ev.score || 0;
+      if ($('oppBrainLabel')) $('oppBrainLabel').textContent = (ev.senderName || 'RIVAL').toUpperCase();
+      if ($('oppBrainScore')) $('oppBrainScore').textContent = oppScore;
+    });
+  };
+
+  $('mpJoinBtn').onclick = connectRoom;
+  $('mpSendInviteBtn').onclick = () => {
+    const code = ($('mpRoomInput').value.trim() || defaultRoom).toUpperCase();
+    connectRoom();
+    window.inviteFriendToRoom($('mpInviteFriend').value, 'Brain Games Sprint', code);
+  };
+
+  function generatePuzzle() {
+    const mode = Math.floor(Math.random() * 3);
+    let q = '', ans = 0, cat = '';
+    if (mode === 0) {
+      cat = '⚡ FAST MENTAL ARITHMETIC';
+      const a = 12 + Math.floor(Math.random() * 38);
+      const b = 7 + Math.floor(Math.random() * 29);
+      const c = 2 + Math.floor(Math.random() * 8);
+      q = `(${a} + ${b}) × ${c} = ?`;
+      ans = (a + b) * c;
+    } else if (mode === 1) {
+      cat = '🔢 NUMBER SEQUENCE LOGIC';
+      const start = 2 + Math.floor(Math.random() * 10);
+      const step = 3 + Math.floor(Math.random() * 9);
+      q = `${start}, ${start + step}, ${start + 2 * step}, ${start + 3 * step}, [ ? ]`;
+      ans = start + 4 * step;
+    } else {
+      cat = '🔌 OHM & POWER QUICK CALC';
+      const i = 2 + Math.floor(Math.random() * 10);
+      const r = 4 + Math.floor(Math.random() * 15);
+      q = `I = ${i}A, R = ${r}Ω → P = I²R = ? W`;
+      ans = i * i * r;
+    }
+    currentAns = ans;
+    const opts = new Set([ans]);
+    while (opts.size < 4) {
+      const delta = (Math.floor(Math.random() * 5) + 1) * (Math.random() < 0.5 ? -1 : 1) * (mode === 2 ? 4 : 2);
+      if (ans + delta > 0) opts.add(ans + delta);
+    }
+    const shuffled = [...opts].sort(() => Math.random() - 0.5);
+    if ($('brainCategory')) $('brainCategory').textContent = cat;
+    if ($('brainPrompt')) $('brainPrompt').textContent = q;
+    if ($('brainChoices')) {
+      $('brainChoices').innerHTML = shuffled.map((val, idx) => `
+        <button type="button" class="game-choice-btn" onclick="window.answerBrain(${val})">
+          <span class="game-choice-key">${['A','B','C','D'][idx]}</span>
+          <span>${val}</span>
+        </button>
+      `).join('');
+    }
+  }
+
+  window.answerBrain = val => {
+    if (!running) return;
+    if (val === currentAns) {
+      streak++;
+      myScore += 10 + streak * 2;
+    } else {
+      streak = 0;
+      myScore = Math.max(0, myScore - 5);
+    }
+    if ($('myBrainScore')) $('myBrainScore').textContent = myScore;
+    if ($('myBrainStreak')) $('myBrainStreak').textContent = `${streak}🔥`;
+    sendRoomEvent({ game: 'brain', score: myScore });
+    generatePuzzle();
+  };
+
+  $('startBrainBtn').onclick = () => {
+    connectRoom();
+    myScore = 0; oppScore = 0; streak = 0; timeLeft = 60; running = true;
+    if ($('myBrainScore')) $('myBrainScore').textContent = '0';
+    if ($('myBrainStreak')) $('myBrainStreak').textContent = '0🔥';
+    generatePuzzle();
+    if (brainLoop) clearInterval(brainLoop);
+    brainLoop = setInterval(() => {
+      timeLeft--;
+      if ($('brainTimer')) $('brainTimer').textContent = `${Math.max(0, timeLeft)}s`;
+      if (timeLeft <= 0) {
+        running = false;
+        clearInterval(brainLoop);
+        if ($('brainPrompt')) $('brainPrompt').textContent = `🏁 Time's Up! Final Score: ${myScore} pts`;
+        if ($('brainChoices')) $('brainChoices').innerHTML = '';
+        sendRoomEvent({ game: 'brain', score: myScore });
+      }
+    }, 1000);
+  };
+}
+
+/* ---------------- 4. EXISTING QUIZ DUELS & 1v1 CHESS TAB ---------------- */
+function renderQuizAndChessTab(host, peopleList) {
+  const publicBanks = banks.filter(b => b.is_public);
+  host.innerHTML = `
+    <div style="margin-bottom:18px">
+      <span class="mono" style="color:#f59e0b;font-size:11px;font-weight:800">⚡ MULTIPLAYER QUIZ BATTLE SYSTEM</span>
+      <h3 style="font-size:18px;margin:4px 0 12px">⚔️ 1v1 &amp; Team Quiz Challenge</h3>
+      <div class="two-col-grid" style="gap:14px">
+        <div>
+          <label>1. Select Game Mode
+            <select id="challengeMode">
+              <option value="1v1">⚔️ 1 vs 1 Duel (Challenge any Friend / Reviewee)</option>
+              <option value="team">🛡️ Team Battle Mode (2 to 5 Teammates Combined Score)</option>
+            </select>
+          </label>
+          <label>2. Select Public Question Bank / Topic
+            <select id="challengeBank">
+              ${publicBanks.map(b => `<option value="${b.id}">${esc(b.subject)} › ${esc(b.subtopic || 'General')} — ${esc(b.title)}</option>`).join('') || '<option value="">No public banks available</option>'}
+            </select>
+          </label>
+          <label>3. Number of Questions (30 seconds each)
+            <select id="challengeQuestionCount">
+              <option value="10">10 Questions (5 mins max)</option>
+              <option value="25">25 Questions (12.5 mins max)</option>
+              <option value="50">50 Questions (25 mins max)</option>
+              <option value="100">100 Questions (50 mins max)</option>
+            </select>
+          </label>
+        </div>
+        <div>
+          <div id="soloOpponentBox">
+            <label>4. Choose Friend / Opponent to Challenge
+              <select id="challengeOpponent">
+                <option value="">-- Select any Friend or Reviewee --</option>
+                ${peopleList.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)}${p.role === 'ceo' ? ' (👑 CEO)' : ''}</option>`).join('')}
+              </select>
+            </label>
+          </div>
+          <div id="teamRosterBox" class="hidden">
+            <label>4. Build Your Squad (2 to 5 Players Total)
+              <div style="display:flex;gap:8px;margin-top:6px">
+                <select id="teamMemberSelect" style="margin:0">
+                  <option value="">-- Add teammate --</option>
+                  ${peopleList.map(p => `<option value="${esc(p.id)}">${esc(p.display_name)}</option>`).join('')}
+                </select>
+                <button type="button" class="primary" id="addTeammateBtn">+ Add</button>
+              </div>
+            </label>
+            <div id="teamRosterDisplay" class="team-roster-pills"></div>
+          </div>
+        </div>
+      </div>
+      <button type="button" class="primary full" style="margin-top:14px" onclick="window.createChallenge()">🚀 LAUNCH QUIZ CHALLENGE MATCH</button>
+      <div id="challengeList" style="margin-top:16px"></div>
+    </div>
+
+
+  `;
+
+  selectedTeamMembers = [{ id: user.id, display_name: profile?.display_name || 'You' }];
+  renderTeamRosterChips()
+
+  $('challengeMode').onchange = () => {
+    const isTeam = $('challengeMode').value === 'team';
+    $('soloOpponentBox').classList.toggle('hidden', isTeam);
+    $('teamRosterBox').classList.toggle('hidden', !isTeam);
+  };
+  $('addTeammateBtn').onclick = () => {
+    const selId = $('teamMemberSelect').value;
+    if (!selId) return;
+    if (selectedTeamMembers.length >= 5) return toast('Maximum of 5 players per team!');
+    if (selectedTeamMembers.some(m => m.id === selId)) return toast('Teammate already added.');
+    const person = peopleList.find(p => p.id === selId);
+    if (person) {
+      selectedTeamMembers.push({ id: person.id, display_name: person.display_name });
+      renderTeamRosterChips();
+    }
+  };
+  loadChallenges();
+}

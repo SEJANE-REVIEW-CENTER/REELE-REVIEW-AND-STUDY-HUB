@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sejane REE | Substation Study Network</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="substation-grid" aria-hidden="true"></div>
+  <div class="hv-glow-orb orb-1" aria-hidden="true"></div>
+  <div class="hv-glow-orb orb-2" aria-hidden="true"></div>
+  <canvas id="lightningCanvas" aria-hidden="true"></canvas>
+
+  <div class="shell">
+    <!-- Left Navigation Bar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <span class="arc-ring"></span>
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M7 6v20M16 6v20M25 6v20" stroke-opacity="0.45" stroke-width="1.6"/>
+            <polyline points="18 5 11 16 17 16 14 27" stroke="#f59e0b" stroke-width="2.4"/>
+          </svg>
+        </div>
+        <div>
+          <strong>SEJANE REE REVIEW</strong>
+          <small>ELECTRICAL ENGINEERING REVIEW NETWORK</small>
+        </div>
+      </div>
+
+      <div class="bus-telemetry">
+        <div class="telemetry-row">
+          <span>BUS-A</span>
+          <span class="mono cyan">138 kV NOMINAL</span>
+        </div>
+        <div class="telemetry-row">
+          <span>SYSTEM FREQUENCY</span>
+          <span class="mono amber">60.00 Hz ∠0°</span>
+        </div>
+        <div class="breaker-badge">
+          <span class="breaker-led"></span> SYSTEM STATUS: OPERATIONAL
+        </div>
+      </div>
+
+      <!-- Primary Menu Bar -->
+      <nav id="nav" class="nav hidden" aria-label="Primary navigation">
+        <button type="button" class="navitem active" data-view="dashboard">
+          <span class="nav-ico" aria-hidden="true">▦</span>
+          <span class="nav-label">Control Dashboard</span>
+        </button>
+        <button type="button" class="navitem" data-view="banks">
+          <span class="nav-ico" aria-hidden="true">▤</span>
+          <span class="nav-label">Question Banks</span>
+        </button>
+        <button type="button" class="navitem" data-view="friends">
+          <span class="nav-ico" aria-hidden="true">♧</span>
+          <span class="nav-label">Reviewees &amp; Friends</span>
+        </button>
+        <button type="button" class="navitem" data-view="chat">
+          <span class="nav-ico" aria-hidden="true">💬</span>
+          <span class="nav-label">Messages</span>
+          <span id="navMsgBadge" class="nav-red-badge hidden" title="Unread messages"></span>
+        </button>
+        <button type="button" class="navitem" data-view="community">
+          <span class="nav-ico" aria-hidden="true">💬</span>
+          <span class="nav-label">Community Chat</span>
+        </button>
+        <button type="button" class="navitem" data-view="games">
+          <span class="nav-ico" aria-hidden="true">🎮</span>
+          <span class="nav-label">Games Arena</span>
+        </button>
+        <button type="button" class="navitem" data-view="profile">
+          <span class="nav-ico" aria-hidden="true">◎</span>
+          <span class="nav-label">My Profile</span>
+        </button>
+        <button type="button" class="navitem" data-view="study">
+          <span class="nav-ico" aria-hidden="true">◷</span>
+          <span class="nav-label">Study Tools &amp; Calendar</span>
+        </button>
+        <button type="button" class="navitem" data-view="resources">
+          <span class="nav-ico" aria-hidden="true">⇩</span>
+          <span class="nav-label">Formulas &amp; Resources</span>
+        </button>
+        <button type="button" class="navitem" data-view="settings">
+          <span class="nav-ico" aria-hidden="true">⚙</span>
+          <span class="nav-label">Theme &amp; Settings</span>
+        </button>
+      </nav>
+
+      <!-- CEO & Founder Executive Profile Card -->
+      <div class="ceo-card">
+        <div class="ceo-header">
+          <span class="ceo-tag">CEO &amp; FOUNDER</span>
+          <span class="hv-badge">REE REVIEW</span>
+        </div>
+        <div class="ceo-profile">
+          <div class="ceo-avatar-wrap">
+            <img
+              id="ceoAvatarImg"
+              src="2x2.webp"
+              alt="Engr. Jan Andrie G. Sejane - CEO"
+              class="ceo-avatar"
+              onerror="this.classList.add('img-missing'); document.getElementById('ceoAvatarFallback').classList.remove('hidden');"
+            >
+            <div id="ceoAvatarFallback" class="ceo-avatar-fallback hidden" aria-hidden="true">
+              <span>JS</span>
+            </div>
+            <span class="online-ring" title="Chief Engineer"></span>
+          </div>
+          <div class="ceo-info">
+            <div class="ceo-name">Engr. Jan Andrie G. Sejane</div>
+            <div class="ceo-degree">BS Electrical Engineering</div>
+            <div class="ceo-batch">Class of 2026</div>
+          </div>
+        </div>
+        <div class="ceo-contact">
+          <span class="contact-icon" aria-hidden="true">📞</span>
+          <a href="tel:09513622104" class="mono">0951-362-2104</a>
+        </div>
+      </div>
+
+      <!-- Sidebar Status & Sign-Out -->
+      <div class="sidebar-bottom">
+        <div class="status"><span class="dot"></span> Substation grid energized</div>
+        <div id="profileMini"></div>
+        <button type="button" id="logoutBtn" class="logout hidden">Sign out</button>
+      </div>
+    </aside>
+
+    <!-- Main Operational Workspace -->
+    <main class="main" id="mainWorkspace">
+      <header class="topbar">
+        <div style="display:flex;align-items:center;gap:12px">
+          <button type="button" id="menuBarBtn" class="menu-bar-btn hidden" title="Open Menu Bar">☰ Menu</button>
+          <div>
+            <span class="eyebrow">⚡ ELECTRICAL ENGINEERING REVIEW • PROFESSIONAL LEARNING HUB</span>
+            <h1 id="pageTitle">Your study dashboard</h1>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button type="button" id="topbarMsgAlert" class="topbar-msg-alert hidden" title="View new message">
+            <span class="red-pulse-dot"></span>
+            <span id="topbarMsgAlertText">New message</span>
+          </button>
+          <div class="scada-pill"><span class="pulse-dot"></span> SYSTEM STATUS: ONLINE</div>
+          <div id="userTag" class="userTag"></div>
+        </div>
+      </header>
+
+      <!-- Authentication View -->
+      <section id="authView" class="auth-wrap">
+        <div class="auth-card">
+          <div class="hv-insulator-line"></div>
+          <div class="auth-symbol" aria-hidden="true">⚡</div>
+          <h2>Welcome to your study network</h2>
+          <p>Practice, build question banks, and connect with fellow REE reviewees.</p>
+          <div class="tabs">
+            <button type="button" id="signinTab" class="tab selected">Sign in</button>
+            <button type="button" id="signupTab" class="tab">Create account</button>
+          </div>
+          <form id="authForm">
+            <label>Email
+              <input type="email" id="email" placeholder="you@example.com" required>
+            </label>
+            <label>Password
+              <input type="password" id="password" placeholder="At least 6 characters" required minlength="6">
+            </label>
+            <div id="nameField" class="hidden">
+              <label>Full / Real Name
+                <input id="displayName" placeholder="e.g. Juan Dela Cruz">
+              </label>
+            </div>
+            <button type="submit" class="primary full" id="authSubmit">Energize Session (Sign in)</button>
+          </form>
+          <div class="demo-bridge">
+            <button type="button" id="demoPreviewBtn" class="demo-btn">
+              ⚡ Launch Preview / Offline Study Mode
+            </button>
+          </div>
+          <div id="authMessage" class="message"></div>
+          <p class="tiny">Accounts and data are stored securely using Supabase when configured, or locally in preview mode.</p>
+        </div>
+      </section>
+
+      <!-- Authenticated / Preview Application View -->
+      <section id="appView" class="hidden">
+        <div id="content"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      try {
+        const canvas = document.getElementById('lightningCanvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        let w = 0, h = 0;
+        function resize() {
+          w = canvas.width = window.innerWidth;
+          h = canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function drawBolt(x1, y1, x2, y2, displace, alpha) {
+          if (displace < 4) {
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.strokeStyle = `rgba(56, 189, 248, ${alpha})`;
+            ctx.lineWidth = 1.6;
+            ctx.shadowColor = '#00f0ff';
+            ctx.shadowBlur = 14;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.9})`;
+            ctx.lineWidth = 0.7;
+            ctx.stroke();
+            return;
+          }
+          const midX = (x1 + x2) / 2 + (Math.random() - 0.5) * displace;
+          const midY = (y1 + y2) / 2 + (Math.random() - 0.5) * displace;
+          drawBolt(x1, y1, midX, midY, displace / 2, alpha);
+          drawBolt(midX, midY, x2, y2, displace / 2, alpha);
+        }
+
+        const bolts = [];
+        function triggerArc() {
+          if (w > 0 && h > 0) {
+            const startX = Math.random() * w;
+            const endX = startX + (Math.random() - 0.5) * 320;
+            bolts.push({
+              x1: startX,
+              y1: 0,
+              x2: endX,
+              y2: h * (0.25 + Math.random() * 0.45),
+              alpha: 0.75
+            });
+          }
+          setTimeout(triggerArc, 3800 + Math.random() * 5500);
+        }
+        setTimeout(triggerArc, 1200);
+
+        function animate() {
+          ctx.clearRect(0, 0, w, h);
+          for (let i = bolts.length - 1; i >= 0; i--) {
+            const b = bolts[i];
+            drawBolt(b.x1, b.y1, b.x2, b.y2, 95, b.alpha);
+            b.alpha -= 0.045;
+            if (b.alpha <= 0) bolts.splice(i, 1);
+          }
+          requestAnimationFrame(animate);
+        }
+        animate();
+      } catch (_err) {}
+    })();
+  </script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
