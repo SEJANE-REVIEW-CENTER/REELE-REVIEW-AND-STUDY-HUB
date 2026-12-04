@@ -593,7 +593,9 @@ function renderMenuHub() {
     { view: 'journal', ico: '▤', title: 'Study Journal & Notes', desc: 'Organize personal notes by title and topic' },
     { view: 'announcements', ico: '✉', title: 'Announcements', desc: 'Official updates from the review center' },
     { view: 'resources', ico: '🎓', title: 'Lectures, Videos & Resources', desc: 'Upload lectures, videos, PDFs and review materials for students' },
-    { view: 'settings', ico: '⚙', title: 'Theme & Settings', desc: 'Appearance skins & board exam target date' }
+    { view: 'settings', ico: '⚙', title: 'Theme & Settings', desc: 'Appearance skins & board exam target date' },
+    { view: 'mediahub', ico: '🎵', title: 'Music & Video Hub', desc: 'Play audio and video lessons' },
+    { view: 'calculator', ico: '🧮', title: 'Scientific Calculator', desc: 'Scientific functions, trigonometry, logarithms and memory' }
   ];
 
   content.innerHTML = `<div class="card">
@@ -749,7 +751,7 @@ function showAuth() {
   if ($('menuBarBtn')) $('menuBarBtn').classList.add('hidden');
   if ($('topbarMsgAlert')) $('topbarMsgAlert').classList.add('hidden');
   $('userTag').textContent = '';
-  $('profileMini').innerHTML = '';
+  if ($('profileMini')) $('profileMini').innerHTML = '';
 }
 
 async function startApp(u) {
@@ -762,6 +764,7 @@ async function startApp(u) {
   $('userTag').textContent = u.email;
 
   await loadProfile();
+  setupPhoneNotifications();
   setupPresence();
   await loadBanks();
   restorePracticeSession();
@@ -783,7 +786,7 @@ async function startApp(u) {
   if (hashView && Object.prototype.hasOwnProperty.call({
     menu:1, admin:1, dashboard:1, banks:1, friends:1, chat:1,
     profile:1, study:1, resources:1, community:1, games:1, wall:1,
-    settings:1, journal:1, announcements:1, about:1
+    settings:1, journal:1, announcements:1, about:1, mediahub:1, calculator:1
   }, hashView)) {
     currentView = hashView;
   }
@@ -866,7 +869,8 @@ async function loadProfile() {
   }
 
   const ceo = isCeoAccount(user?.email, profile?.role);
-  $('profileMini').innerHTML = `
+  const profileMini = $('profileMini');
+  if (profileMini) profileMini.innerHTML = `
     <div style="display:flex;align-items:center;gap:9px;margin:8px 0">
       ${avatarHTML(profile, 34)}
       <div class="profile-line">
@@ -978,6 +982,7 @@ function markAllMessagesRead() {
   if (selectedFriend) markThreadRead(selectedFriend);
 }
 
+let lastBrowserNotifiedUnread = 0;
 async function checkUnreadMessages() {
   if (!user) return;
   const lastReadMap = getLastReadMap();
@@ -1021,6 +1026,10 @@ async function checkUnreadMessages() {
   }
 
   const totalUnread = unreadSenders.reduce((sum, s) => sum + s.count, 0);
+  if (totalUnread > lastBrowserNotifiedUnread && document.visibilityState === 'visible' && 'Notification' in window && Notification.permission === 'granted') {
+    try { new Notification('Sejane Study Hub · New message', { body: unreadSenders.map(s => `${s.sender_name}: ${s.count} unread`).join(' · ') }); } catch (_) {}
+  }
+  lastBrowserNotifiedUnread = totalUnread;
   const badge = $('navMsgBadge');
   if (badge) {
     if (totalUnread > 0) {
@@ -1103,7 +1112,7 @@ function render() {
     settings: 'Theme & settings',
     journal: 'Study Journal & Notes',
     announcements: 'Announcements',
-    about: 'About Sejane REE Review and Study Hub'
+    about: 'About Sejane REE Review and Study Hub', mediahub: 'Music & Video Hub', calculator: 'Scientific Calculator'
   };
 
   $('pageTitle').textContent = titles[currentView] || 'Study dashboard';
@@ -1124,7 +1133,7 @@ function render() {
     settings: renderSettings,
     journal: renderJournal,
     announcements: renderAnnouncements,
-    about: renderAboutPage
+    about: renderAboutPage, mediahub: renderMediaHub, calculator: renderScientificCalculator
   };
   (views[currentView] || renderDashboard)();
   content.classList.remove('view-pop-in');
@@ -2452,28 +2461,45 @@ async function renderCommunityWall() {
   content.innerHTML = `<div class="feature-page">
     <section class="card" style="max-width:900px;margin:0 auto 16px">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">${avatarHTML(profile,44)}<div><h2 style="margin:0">Community Wall</h2><p class="muted">Share your review journey, milestones, questions and study updates.</p></div></div>
+      <section id="wallStories" class="wall-stories" aria-label="Stories" style="margin:0 0 18px;padding:12px;border:1px solid var(--border-hv);border-radius:14px;background:var(--bg-panel)">
+        <div class="muted">Loading stories…</div>
+      </section>
       <form id="wallPostForm">
         <label for="wallPostText">What's on your mind?</label>
         <textarea id="wallPostText" rows="3" maxlength="3000" placeholder="Write a status update…" required></textarea>
-        <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="primary" type="submit">✍️ Publish Post</button></div>
+        <label class="muted" for="wallPostMedia">Attach photo or video</label><input id="wallPostMedia" type="file" accept="image/*,video/mp4,video/webm,video/quicktime"><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="primary" type="submit">✍️ Publish Post</button></div>
       </form>
     </section>
     <section id="wallFeed" style="max-width:900px;margin:0 auto">Loading community posts…</section>
   </div>`;
   $('wallPostForm').onsubmit = createWallPost;
-  await loadCommunityWall();
+  await Promise.all([loadCommunityWall(), loadWallStories()]);
 }
 
 async function createWallPost(e) {
   e.preventDefault();
   const body = $('wallPostText')?.value.trim();
-  if (!body) return;
+  const mediaFile = $('wallPostMedia')?.files?.[0];
+  if (!body && !mediaFile) return;
+  let media_url = '', media_type = '';
+  if (mediaFile) {
+    if (mediaFile.size > 50 * 1024 * 1024) return toast('Media must be 50 MB or smaller.');
+    media_type = mediaFile.type.startsWith('video/') ? 'video' : 'image';
+    if (isDemoSession || !supabase) media_url = URL.createObjectURL(mediaFile);
+    else {
+      const ext = (mediaFile.name.split('.').pop() || 'bin').toLowerCase();
+      const path = `wall/${user.id}/${Date.now()}.${ext}`;
+      const { error: uploadError } = await supabase.storage.from('community-media').upload(path, mediaFile, { upsert: false, contentType: mediaFile.type });
+      if (uploadError) return toast(`Media upload failed: ${uploadError.message}. Create the community-media bucket.`);
+      media_url = supabase.storage.from('community-media').getPublicUrl(path).data.publicUrl;
+    }
+  }
   if (isDemoSession || !supabase) {
-    demoWallPosts.unshift({ id: `demo-wall-${Date.now()}`, author_id: user.id, body, created_at: new Date().toISOString(), profiles: profile });
+    demoWallPosts.unshift({ id: `demo-wall-${Date.now()}`, author_id: user.id, body, media_url, media_type, created_at: new Date().toISOString(), profiles: profile });
     $('wallPostText').value = '';
     return loadCommunityWall();
   }
-  const { error } = await supabase.from('wall_posts').insert({ author_id: user.id, body });
+  const { error } = await supabase.from('wall_posts').insert({ author_id: user.id, body, media_url, media_type });
   if (error) return toast(`Post could not be published: ${error.message}`);
   $('wallPostText').value = '';
   toast('Your post is now on the Community Wall.');
@@ -2488,7 +2514,7 @@ async function loadCommunityWall() {
     posts = demoWallPosts; comments = demoWallComments; reactions = demoWallReactions;
   } else {
     const { data, error } = await supabase.from('wall_posts')
-      .select('id,author_id,body,created_at,profiles:profiles!wall_posts_author_id_fkey(id,display_name,avatar_url,role)')
+      .select('id,author_id,body,media_url,media_type,created_at,profiles:profiles!wall_posts_author_id_fkey(id,display_name,avatar_url,role)')
       .order('created_at', { ascending: false }).limit(100);
     if (error) { feed.innerHTML = `<div class="card muted">${esc(error.message)}<br>Run the Community Wall SQL migration to enable posts.</div>`; return; }
     posts = data || [];
@@ -2518,8 +2544,10 @@ async function loadCommunityWall() {
     }).join('');
     return `<article class="card" style="margin:0 0 14px">
       <div style="display:flex;align-items:center;gap:10px">${avatarHTML(post.profiles || (mine ? profile : null),38)}<div style="min-width:0;flex:1"><b>${esc(post.profiles?.display_name || profile?.display_name || 'Reviewee')}</b>${ceoBadge(post.profiles?.role === 'ceo')}<small class="muted" style="display:block">${new Date(post.created_at).toLocaleString()}</small></div>${mine ? `<button type="button" class="secondary" data-wall-delete="${esc(post.id)}" style="padding:6px 10px">Delete</button>` : ''}</div>
-      <p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0">${esc(post.body)}</p>
-      <div class="message-reactions" style="margin-bottom:12px">${reactionButtons}</div>
+      <p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0">${esc(post.body || '')}</p>
+      ${post.media_url ? (post.media_type === 'video' ? `<video class="wall-media" controls playsinline preload="metadata" src="${esc(post.media_url)}"></video>` : `<img class="wall-media" loading="lazy" src="${esc(post.media_url)}" alt="Post attachment">`) : ''}
+      <div class="message-reactions" style="margin-bottom:8px">${reactionButtons}</div>
+      <div class="wall-share-row"><button type="button" class="secondary" data-wall-share="${esc(post.id)}" style="padding:7px 12px">↗ Share post</button></div>
       <div style="border-top:1px solid var(--border-hv);padding-top:10px">
         ${postComments.map(c => {
           const isCommentMine = c.author_id === user.id;
@@ -2554,6 +2582,20 @@ async function loadCommunityWall() {
   }).join('') || '<div class="card muted">No posts yet. Be the first to share an update!</div>';
 
   feed.onclick = async e => {
+    const share = e.target.closest('[data-wall-share]');
+    if (share) {
+      const post = posts.find(p => String(p.id) === String(share.dataset.wallShare));
+      if (!post) return;
+      const shareText = `${post.profiles?.display_name || 'Reviewee'} shared a post on SEJANE REELE AND CELE REVIEW AND STUDY HUB\n\n${post.body || ''}${post.media_url ? `\n${post.media_url}` : ''}`;
+      if (navigator.share) {
+        try { await navigator.share({ title: 'Community Wall post', text: shareText, url: window.location.href }); }
+        catch (err) { if (err.name !== 'AbortError') toast('Could not open the share sheet.'); }
+      } else if (navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(`${shareText}\n\n${window.location.href}`); toast('Post text and link copied.'); }
+        catch { toast('Sharing is not available in this browser.'); }
+      } else toast('Sharing is not supported by this browser.');
+      return;
+    }
     const react = e.target.closest('[data-wall-react]');
     if (react) return toggleWallReaction(react.dataset.wallReact, react.dataset.emoji);
     const cReact = e.target.closest('[data-wall-comment-react]');
@@ -3848,7 +3890,7 @@ async function loadOrganizationData() {
   if (isDemoSession || !supabase) return demoOrganization;
   const [aboutRes, membersRes] = await Promise.all([
     supabase.from('organization_about').select('background').eq('id', 1).maybeSingle(),
-    supabase.from('organization_members').select('id,role,name,background,sort_order').order('sort_order').order('created_at')
+    supabase.from('organization_members').select('id,role,name,background,avatar_url,sort_order').order('sort_order').order('created_at')
   ]);
   if (aboutRes.error) throw aboutRes.error;
   if (membersRes.error) throw membersRes.error;
@@ -3874,7 +3916,7 @@ function renderAboutPage() {
       <input id="organizationMemberId" type="hidden">
       <label for="organizationMemberRole">Role / Position</label><input id="organizationMemberRole" placeholder="e.g. Vice President">
       <label for="organizationMemberName">Full Name</label><input id="organizationMemberName" placeholder="Member name">
-      <label for="organizationMemberBackground">Member Background</label><textarea id="organizationMemberBackground" rows="4" placeholder="Biography, experience, qualifications and other background details…"></textarea>
+      <label for="organizationMemberPhoto">Member Photo</label><input id="organizationMemberPhoto" type="file" accept="image/*"><label for="organizationMemberBackground">Member Background</label><textarea id="organizationMemberBackground" rows="4" placeholder="Biography, experience, qualifications and other background details…"></textarea>
       <button type="button" class="primary" style="margin-top:8px" onclick="window.saveOrganizationMember()">Save Member</button>
       <button type="button" class="secondary" style="margin-top:8px" onclick="window.resetOrganizationMemberForm()">Clear Form</button>
     ` : ''}
@@ -3892,7 +3934,7 @@ window.refreshAboutPage = async () => {
     if ($('organizationBackgroundInput')) $('organizationBackgroundInput').value = data.background || '';
     list.innerHTML = data.members.length ? data.members.map(m => `<article class="card span-4">
       <div style="font-size:12px;color:var(--cyan);font-weight:800">${esc(m.role || 'Organization Member')}</div>
-      <h3 style="margin:6px 0">${esc(m.name || 'Unnamed Member')}</h3>
+      <div class="org-member-heading">${m.avatar_url ? `<img class="org-member-photo" src="${esc(m.avatar_url)}" alt="${esc(m.name || 'Member')}">` : `<span class="org-avatar">${esc((m.name || 'M').slice(0,1).toUpperCase())}</span>`}<h3>${esc(m.name || 'Unnamed Member')}</h3></div>
       <p class="muted" style="white-space:pre-wrap">${esc(m.background || 'No background added yet.')}</p>
       ${isCeoAccount(user?.email, profile?.role) ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="secondary" onclick="window.editOrganizationMember('${m.id}')">Edit</button><button type="button" class="chat-delete-btn" onclick="window.deleteOrganizationMember('${m.id}')">Delete</button></div>` : ''}
     </article>`).join('') : '<p class="muted">Organization members have not been added yet.</p>';
@@ -3915,7 +3957,7 @@ window.saveOrganizationBackground = async () => {
 };
 
 window.resetOrganizationMemberForm = () => {
-  ['organizationMemberId','organizationMemberRole','organizationMemberName','organizationMemberBackground'].forEach(id => { if ($(id)) $(id).value = ''; });
+  ['organizationMemberId','organizationMemberRole','organizationMemberName','organizationMemberBackground','organizationMemberPhoto'].forEach(id => { if ($(id)) $(id).value = ''; });
   if ($('organizationMemberFormTitle')) $('organizationMemberFormTitle').textContent = 'Add Organization Member';
 };
 
@@ -3940,8 +3982,17 @@ window.saveOrganizationMember = async () => {
   const member = {
     role: $('organizationMemberRole')?.value.trim() || '',
     name: $('organizationMemberName')?.value.trim() || '',
-    background: $('organizationMemberBackground')?.value.trim() || ''
+    background: $('organizationMemberBackground')?.value.trim() || '',
+    avatar_url: ''
   };
+  const photo = $('organizationMemberPhoto')?.files?.[0];
+  if (photo && !isDemoSession && supabase) {
+    const ext = (photo.name.split('.').pop() || 'jpg').toLowerCase();
+    const path = `organization/${user.id}/${Date.now()}.${ext}`;
+    const { error: photoError } = await supabase.storage.from('community-media').upload(path, photo, { upsert: true, contentType: photo.type });
+    if (photoError) return toast(photoError.message);
+    member.avatar_url = supabase.storage.from('community-media').getPublicUrl(path).data.publicUrl;
+  }
   if (!member.role || !member.name) return toast('Enter both the member role and name.');
   if (isDemoSession || !supabase) {
     if (id) demoOrganization.members = demoOrganization.members.map(m => String(m.id) === id ? { ...m, ...member } : m);
@@ -4070,15 +4121,16 @@ function renderAllRevieweesPresence(directoryList) {
 }
 
 async function loadFriendPanel() {
+  if (!$('requestsList') || !$('suggestedPeople') || !$('friendsList')) return;
   const friendIds = friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id);
   const friendSet = new Set(friendIds);
   const requestIds = friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id);
   if (isDemoSession || !supabase) {
     const incoming = pendingFriendRequests.filter(r => r.receiver_id === user.id);
-    $('requestsList').innerHTML = incoming.length ? incoming.map(r => { const person = SEED_PEOPLE.find(p => p.id === r.sender_id); return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0"><button type="button" class="secondary" onclick="window.viewRevieweeProfile('${r.sender_id}')">${esc(person?.display_name || 'Reviewee')} · View profile</button><button type="button" class="primary" style="padding:6px 12px;font-size:12px" onclick="window.acceptReq('${r.id}')">Accept</button></div>`; }).join('') : '<div class="muted">No pending requests.</div>';
+    if ($('requestsList')) $('requestsList').innerHTML = incoming.length ? incoming.map(r => { const person = SEED_PEOPLE.find(p => p.id === r.sender_id); return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0"><button type="button" class="secondary" onclick="window.viewRevieweeProfile('${r.sender_id}')">${esc(person?.display_name || 'Reviewee')} · View profile</button><button type="button" class="primary" style="padding:6px 12px;font-size:12px" onclick="window.acceptReq('${r.id}')">Accept</button></div>`; }).join('') : '<div class="muted">No pending requests.</div>';
     const people = SEED_PEOPLE.filter(p => p.id !== user.id);
-    $('suggestedPeople').innerHTML = people.slice(0, 4).map(p => personDirectoryRow(p, friendSet.has(p.id))).join('') || '<div class="muted">No suggestions yet.</div>';
-    $('friendsList').innerHTML = people.filter(p => friendSet.has(p.id)).map(p => personFriendRow(p)).join('') || '<div class="muted">Add fellow reviewees to connect.</div>';
+    if ($('suggestedPeople')) $('suggestedPeople').innerHTML = people.slice(0, 4).map(p => personDirectoryRow(p, friendSet.has(p.id))).join('') || '<div class="muted">No suggestions yet.</div>';
+    if ($('friendsList')) $('friendsList').innerHTML = people.filter(p => friendSet.has(p.id)).map(p => personFriendRow(p)).join('') || '<div class="muted">Add fellow reviewees to connect.</div>';
     renderAllRevieweesPresence(people);
     return;
   }
@@ -4092,7 +4144,7 @@ async function loadFriendPanel() {
       const { data } = await fetchDirectoryWithLastSeen(cols => supabase.from('reviewee_directory').select(cols).in('id', pendingIds));
       requestPeople = data || [];
     }
-    $('requestsList').innerHTML = (requests || []).length
+    if ($('requestsList')) $('requestsList').innerHTML = (requests || []).length
       ? requests.map(r => { const person = requestPeople.find(p => p.id === r.sender_id); return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0"><button type="button" class="secondary" onclick="window.viewRevieweeProfile('${r.sender_id}')">${esc(person?.display_name || 'Reviewee')} · View profile</button><button type="button" class="primary" style="padding:6px 12px;font-size:12px" onclick="window.acceptReq('${r.id}')">Accept</button></div>`; }).join('')
       : '<div class="muted">No pending requests.</div>';
 
@@ -4102,16 +4154,16 @@ async function loadFriendPanel() {
       directory = data || [];
       allPeople = directory;
     }
-    $('suggestedPeople').innerHTML = directory.filter(p => !friendSet.has(p.id) && !pendingIds.includes(p.id)).slice(0, 5).map(p => personDirectoryRow(p, false)).join('') || '<div class="muted">No new suggestions right now.</div>';
+    if ($('suggestedPeople')) $('suggestedPeople').innerHTML = directory.filter(p => !friendSet.has(p.id) && !pendingIds.includes(p.id)).slice(0, 5).map(p => personDirectoryRow(p, false)).join('') || '<div class="muted">No new suggestions right now.</div>';
     renderAllRevieweesPresence(directory);
 
     if (!friendIds.length) {
-      $('friendsList').innerHTML = '<div class="muted">Add fellow reviewees to connect.</div>';
+      if ($('friendsList')) $('friendsList').innerHTML = '<div class="muted">Add fellow reviewees to connect.</div>';
       return;
     }
     const { data: people, error: peopleErr } = await fetchDirectoryWithLastSeen(cols => supabase.from('reviewee_directory').select(cols).in('id', friendIds));
     if (peopleErr) throw peopleErr;
-    $('friendsList').innerHTML = (people || []).map(personFriendRow).join('') || '<div class="muted">No friend profiles found.</div>';
+    if ($('friendsList')) $('friendsList').innerHTML = (people || []).map(personFriendRow).join('') || '<div class="muted">No friend profiles found.</div>';
   } catch (err) {
     toast(`Could not load member profiles: ${err.message}. Run the supplied CEO/profile SQL patch.`);
   }
@@ -4904,6 +4956,7 @@ applyFeatureTheme();
 function renderSettings() {
   content.innerHTML = `<div class="card" style="max-width:740px;margin:0 auto">
     <h2>Appearance &amp; Exam Settings</h2>
+    <button type="button" id="enableNotificationsBtn" class="primary" style="margin:10px 0" onclick="window.enablePhoneNotifications()">Enable phone/browser notifications</button><p class="muted">Notifications work while the site is open. True background push while closed requires a push service and server-side VAPID keys.</p>
     <p class="muted" style="margin:6px 0 14px">Select a full interface theme and accent color to update the entire workspace.</p>
 
     <h3 style="font-size:15px;margin-bottom:10px">1. Full Workspace Theme</h3>
@@ -5818,3 +5871,28 @@ function renderQuizAndChessTab(host, peopleList) {
   };
   loadChallenges();
 }
+
+/* STORIES, MUSIC/VIDEO HUB AND SCIENTIFIC CALCULATOR */
+async function loadWallStories() {
+ const host=$('wallStories'); if(!host)return; let rows=[];
+ if(isDemoSession||!supabase) rows=window._demoStories||[];
+ else {const {data,error}=await supabase.from('wall_stories').select('id,author_id,media_url,media_type,caption,expires_at,profiles:profiles!wall_stories_author_id_fkey(display_name,avatar_url)').gt('expires_at',new Date().toISOString()).order('created_at',{ascending:false}).limit(60);if(error){host.innerHTML=`<b>Stories</b><p class="muted">${esc(error.message)} · Apply SQL patch.</p>`;return;}rows=data||[];}
+ host.innerHTML=`<div class="story-head"><div><h3>Stories</h3><p class="muted">Stories expire after 24 hours.</p></div><form id="storyForm"><input id="storyFile" type="file" accept="image/*,video/mp4,video/webm" required><input id="storyCaption" maxlength="180" placeholder="Caption (optional)"><button class="primary">＋ Add story</button></form></div><div class="story-strip">${rows.map(s=>`<button class="story-chip" type="button" data-story-open="${esc(s.id)}"><span class="story-ring">${s.media_type==='video'?'▶':'●'}</span><b>${esc(s.profiles?.display_name||'Member')}</b><small>${esc(s.caption||'View story')}</small></button>`).join('')||'<span class="muted">No active stories yet.</span>'}</div><div id="storyViewer"></div>`;
+ $('storyForm').onsubmit=async e=>{e.preventDefault();const f=$('storyFile')?.files?.[0];if(!f)return;if(f.size>25*1024*1024)return toast('Story max size is 25 MB.');const kind=f.type.startsWith('video/')?'video':'image';if(isDemoSession||!supabase){window._demoStories||=[];window._demoStories.unshift({id:`s${Date.now()}`,media_url:URL.createObjectURL(f),media_type:kind,caption:$('storyCaption').value,expires_at:new Date(Date.now()+86400000).toISOString(),profiles:profile});}else{const path=`stories/${user.id}/${Date.now()}-${f.name.replace(/[^a-z0-9._-]/gi,'_')}`;const {error:u}=await supabase.storage.from('community-media').upload(path,f,{contentType:f.type});if(u)return toast(u.message);const url=supabase.storage.from('community-media').getPublicUrl(path).data.publicUrl;const {error}=await supabase.from('wall_stories').insert({author_id:user.id,media_url:url,media_type:kind,caption:$('storyCaption').value.trim(),expires_at:new Date(Date.now()+86400000).toISOString()});if(error)return toast(error.message);}await loadWallStories();toast('Story posted.');};
+ host.querySelectorAll('[data-story-open]').forEach(b=>b.onclick=()=>{const s=rows.find(x=>String(x.id)===b.dataset.storyOpen);if(!s)return;const v=$('storyViewer');v.innerHTML=`<div class="story-viewer">${s.media_type==='video'?`<video controls autoplay playsinline src="${esc(s.media_url)}"></video>`:`<img src="${esc(s.media_url)}" alt="Story">`}<p>${esc(s.caption||'')}</p><button id="closeStory" class="secondary">Close</button></div>`;$('closeStory').onclick=()=>v.innerHTML='';});
+}
+async function renderMediaHub(){
+ content.innerHTML=`<div class="card"><h2>🎵 Music & Video Hub</h2><p class="muted">Upload and play audio or video study materials.</p><form id="hubUpload" class="resource-form"><input id="hubTitle" placeholder="Title" required><select id="hubKind"><option value="video">Video</option><option value="audio">Music / Audio</option></select><input id="hubFile" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime" required><button class="primary">Upload media</button></form><div id="hubList" class="content-grid" style="margin-top:18px">Loading…</div></div>`;
+ const load=async()=>{const box=$('hubList');if(!box)return;let a=[];if(isDemoSession||!supabase)a=window._demoHubItems||[];else{const {data,error}=await supabase.from('hub_media').select('*').order('created_at',{ascending:false});if(error){box.innerHTML=`<p class="muted">${esc(error.message)} · Apply SQL patch and create storage bucket.</p>`;return;}a=data||[];}box.innerHTML=a.map(m=>`<article class="card span-6"><h3>${esc(m.title)}</h3>${m.kind==='audio'?`<audio controls src="${esc(m.media_url)}"></audio>`:`<video controls playsinline src="${esc(m.media_url)}"></video>`}</article>`).join('')||'<p class="muted">No media uploaded yet.</p>';};
+ $('hubUpload').onsubmit=async e=>{e.preventDefault();const f=$('hubFile').files?.[0];if(!f)return;if(f.size>100*1024*1024)return toast('Media max size is 100 MB.');const kind=$('hubKind').value;if(isDemoSession||!supabase){window._demoHubItems||=[];window._demoHubItems.unshift({title:$('hubTitle').value,kind,media_url:URL.createObjectURL(f)});}else{const path=`hub/${user.id}/${Date.now()}-${f.name.replace(/[^a-z0-9._-]/gi,'_')}`;const {error:u}=await supabase.storage.from('community-media').upload(path,f,{contentType:f.type});if(u)return toast(u.message);const url=supabase.storage.from('community-media').getPublicUrl(path).data.publicUrl;const {error}=await supabase.from('hub_media').insert({owner_id:user.id,title:$('hubTitle').value.trim(),kind,media_url:url});if(error)return toast(error.message);}e.target.reset();await load();toast('Media uploaded.');};await load();
+}
+function renderScientificCalculator(){
+ content.innerHTML=`<div class="card calculator-card"><h2>🧮 Scientific Calculator</h2><p class="muted">DEG/RAD, trigonometry, square roots, powers, logarithms and memory.</p><div class="calc-display"><div id="calcExpression">0</div><output id="calcResult">0</output></div><div class="calc-toolbar"><button data-mode="DEG" class="selected">DEG</button><button data-mode="RAD">RAD</button><button data-act="mc">MC</button><button data-act="mr">MR</button><button data-act="mplus">M+</button></div><div class="calc-keys">${['sin(','cos(','tan(','√(','x²','xʸ','log(','ln(','(',')','π','e','7','8','9','÷','4','5','6','×','1','2','3','−','0','.','Ans','+','AC','DEL','=','±','1/x'].map(k=>`<button data-key="${k}">${k}</button>`).join('')}</div></div>`;
+ let exp='',answer=0,memory=0,mode='DEG';const show=()=>{$('calcExpression').textContent=exp||'0';$('calcResult').textContent=String(answer);};
+ const calc=s=>{let x=s.replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-').replace(/π/g,'Math.PI').replace(/\be\b/g,'Math.E').replace(/√\(/g,'Math.sqrt(').replace(/\bsin\(/g,'Math.sin(').replace(/\bcos\(/g,'Math.cos(').replace(/\btan\(/g,'Math.tan(').replace(/\blog\(/g,'Math.log10(').replace(/\bln\(/g,'Math.log(').replace(/\bx²\b/g,'**2').replace(/\bxʸ\b/g,'**').replace(/\bAns\b/g,String(answer));if(mode==='DEG')x=x.replace(/Math\.(sin|cos|tan)\(([^()]*)\)/g,(_,f,v)=>`Math.${f}((${v})*Math.PI/180)`);if(/[^0-9+\-*/().,\sA-Za-z_*]/.test(x)||/(window|document|constructor|function|=>)/i.test(x))throw Error('Invalid expression');const n=Function(`"use strict";return (${x})`)();if(!Number.isFinite(n))throw Error('Math error');return Number(n.toPrecision(12));};
+ content.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;content.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('selected',x===b));});
+ content.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>{const k=b.dataset.key;if(k==='AC')exp='';else if(k==='DEL')exp=exp.slice(0,-1);else if(k==='='){try{answer=calc(exp);exp=String(answer);}catch(e){$('calcResult').textContent=e.message;return;}}else if(k==='±')exp=`-(${exp})`;else if(k==='1/x')exp=`1/(${exp})`;else exp+=k;show();});
+ content.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{if(b.dataset.act==='mc')memory=0;if(b.dataset.act==='mplus')memory+=answer;if(b.dataset.act==='mr')exp+=memory;show();});
+}
+
+function setupPhoneNotifications(){const b=$('enableNotificationsBtn');if(!b)return;b.onclick=async()=>{if(!('Notification' in window))return toast('This browser does not support notifications.');const p=await Notification.requestPermission();toast(p==='granted'?'Browser notifications enabled.':'Notification permission not granted.');};}
