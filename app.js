@@ -1,7 +1,3 @@
-
-
-
-
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 // Preserved Supabase & CEO Configuration
@@ -39,9 +35,82 @@ let activePortal = localStorage.getItem('sejane-active-portal') || 'electrical';
 const PORTAL_SUBJECTS = { electrical: ['Math', 'ESAS', 'EE'] };
 let pendingFriendRequests = [];
 
-// Real-time online presence tracking (only active when online right now)
+// Real-time online presence & exact Last Active tracker
 let onlineUserIds = new Set();
+let lastSeenMap = new Map();
 let presenceChannel = null;
+let lastActiveTicker = null;
+
+function lastSeenStorageKey() {
+  return 'sejane-last-seen-timestamps-v1';
+}
+
+function loadStoredLastSeen() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(lastSeenStorageKey()) || '{}');
+    Object.entries(raw).forEach(([uid, ts]) => {
+      if (ts && (!lastSeenMap.has(uid) || ts > lastSeenMap.get(uid))) {
+        lastSeenMap.set(uid, ts);
+      }
+    });
+  } catch (_) {}
+}
+
+function recordUserLastSeen(uid, isoTs = new Date().toISOString()) {
+  if (!uid) return;
+  const prev = lastSeenMap.get(uid);
+  if (!prev || isoTs > prev) {
+    lastSeenMap.set(uid, isoTs);
+    try {
+      const obj = Object.fromEntries(lastSeenMap.entries());
+      localStorage.setItem(lastSeenStorageKey(), JSON.stringify(obj));
+    } catch (_) {}
+  }
+}
+
+function formatLastActiveText(uid) {
+  if (!uid) return 'Offline';
+  if (isUserOnline(uid)) return '● Active now';
+  const ts = lastSeenMap.get(uid);
+  if (!ts) return '○ Last active: no recent session';
+  const diffSec = Math.max(1, Math.floor((Date.now() - new Date(ts).getTime()) / 1000));
+  if (diffSec < 60) {
+    return `Active ${diffSec} second${diffSec === 1 ? '' : 's'} ago`;
+  }
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    return `Active ${diffMin} minute${diffMin === 1 ? '' : 's'} ago`;
+  }
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) {
+    const remMin = diffMin % 60;
+    const remSec = diffSec % 60;
+    if (diffHr === 1 && remMin > 0) {
+      return `Active 1 hour, ${remMin}m ${remSec}s ago`;
+    }
+    return `Active ${diffHr} hour${diffHr === 1 ? '' : 's'} ago`;
+  }
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays < 30) {
+    return `Active ${diffDays} day${diffDays === 1 ? '' : 's'} ago`;
+  }
+  return `Last active ${new Date(ts).toLocaleDateString()}`;
+}
+
+function seedDefaultLastSeen() {
+  loadStoredLastSeen();
+  const seeds = {
+    'ceo-sejane-id': new Date(Date.now() - 45 * 1000).toISOString(),
+    'peer-01': new Date(Date.now() - 7 * 60 * 1000).toISOString(),
+    'peer-02': new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+    'peer-03': new Date(Date.now() - 1 * 3600 * 1000 - 14 * 60 * 1000 - 22 * 1000).toISOString(),
+    'peer-04': new Date(Date.now() - 2 * 86400 * 1000).toISOString()
+  };
+  Object.entries(seeds).forEach(([uid, ts]) => {
+    if (!lastSeenMap.has(uid)) lastSeenMap.set(uid, ts);
+  });
+}
+seedDefaultLastSeen();
 
 // Calendar state
 let calYear = new Date().getFullYear();
@@ -304,14 +373,42 @@ function isUserOnline(uid) {
   return onlineUserIds.has(uid);
 }
 
+async function heartbeatLastSeen() {
+  if (!user) return;
+  const nowIso = new Date().toISOString();
+  recordUserLastSeen(user.id, nowIso);
+  if (!isDemoSession && supabase) {
+    try {
+      await supabase.from('profiles').update({ last_seen_at: nowIso }).eq('id', user.id);
+    } catch (_) {}
+  }
+}
+
+function startLastActiveTicker() {
+  if (lastActiveTicker) clearInterval(lastActiveTicker);
+  lastActiveTicker = setInterval(() => {
+    if (currentView === 'chat') updateChatPresenceIndicators();
+    document.querySelectorAll('[data-last-active-uid]').forEach(el => {
+      const uid = el.dataset.lastActiveUid;
+      const active = isUserOnline(uid);
+      el.textContent = formatLastActiveText(uid);
+      el.style.color = active ? '#22c55e' : '#94a3b8';
+    });
+  }, 1000);
+}
+
 function setupPresence() {
   if (presenceChannel && supabase) {
     try { supabase.removeChannel(presenceChannel); } catch (_e) {}
     presenceChannel = null;
   }
   onlineUserIds = new Set(user ? [user.id] : []);
+  if (user) recordUserLastSeen(user.id);
+  startLastActiveTicker();
+
   if (isDemoSession || !supabase || !user) return;
 
+  heartbeatLastSeen();
   presenceChannel = supabase.channel('sejane-online-presence', {
     config: { presence: { key: user.id } }
   });
@@ -320,13 +417,23 @@ function setupPresence() {
     .on('presence', { event: 'sync' }, () => {
       const state = presenceChannel.presenceState();
       const next = new Set([user.id]);
-      Object.keys(state).forEach(k => next.add(k));
+      Object.entries(state).forEach(([k, metas]) => {
+        next.add(k);
+        const latestMeta = Array.isArray(metas) && metas.length ? metas[metas.length - 1] : null;
+        recordUserLastSeen(k, latestMeta?.online_at || new Date().toISOString());
+      });
+      onlineUserIds.forEach(prevId => {
+        if (!next.has(prevId)) recordUserLastSeen(prevId, new Date().toISOString());
+      });
       onlineUserIds = next;
-      if (currentView === 'chat') {
-        updateChatPresenceIndicators();
-      }
+      if (currentView === 'chat') updateChatPresenceIndicators();
       if (currentView === 'friends' && typeof renderAllRevieweesPresence === 'function') {
         renderAllRevieweesPresence();
+      }
+    })
+    .on('presence', { event: 'leave' }, ({ key }) => {
+      if (key && key !== user.id) {
+        recordUserLastSeen(key, new Date().toISOString());
       }
     })
     .subscribe(async status => {
@@ -348,8 +455,14 @@ function updateChatPresenceIndicators() {
   document.querySelectorAll('[data-presence-label]').forEach(el => {
     const uid = el.dataset.presenceLabel;
     const active = isUserOnline(uid);
-    el.textContent = active ? '● Active now' : 'Offline';
+    el.textContent = formatLastActiveText(uid);
     el.style.color = active ? '#22c55e' : '#94a3b8';
+  });
+  document.querySelectorAll('[data-thread-preview-uid]').forEach(el => {
+    const uid = el.dataset.threadPreviewUid;
+    if (el.dataset.isUnread === 'true') return;
+    const nick = el.dataset.nickname;
+    el.textContent = nick ? `@${nick} · ${formatLastActiveText(uid)}` : formatLastActiveText(uid);
   });
 }
 
@@ -470,7 +583,7 @@ function renderMenuHub() {
     { view: 'friends', ico: '♧', title: 'Reviewees & Friends', desc: 'Find reviewees, accept requests & connect' },
     { view: 'chat', ico: '💬', title: 'Messages (Messenger)', desc: unreadLabel, badge: unreadCount },
     { view: 'community', ico: '💬', title: 'Community Chat', desc: 'Live reviewee channel chat, photos & reactions' },
-    { view: 'games', ico: '📝', title: 'Quiz Challenge Arena', desc: '1v1 and Team Quiz Challenges using public question banks' },
+    { view: 'games', ico: '📝', title: 'Quiz Challenge Arena', desc: '1v1 and Team Quiz Challenges using public question banks', badge: Number($('navGamesBadge')?.textContent || 0) },
     { view: 'wall', ico: '📰', title: 'Community Wall', desc: 'Post status updates, comment and react with reviewees' },
     { view: 'profile', ico: '◎', title: 'My Student Profile', desc: 'Edit your name, gender, birthday, address, school & photo' },
     { view: 'study', ico: '◷', title: 'Study Tools & Calendar', desc: 'Pomodoro timer, schedule & personal calendar' },
@@ -651,9 +764,13 @@ async function startApp(u) {
   restorePracticeSession();
   await loadFriends();
   await checkUnreadMessages();
+  await checkChallengeNotifications();
 
   if (unreadPollTimer) clearInterval(unreadPollTimer);
-  unreadPollTimer = setInterval(checkUnreadMessages, 5000);
+  unreadPollTimer = setInterval(() => {
+    checkUnreadMessages();
+    checkChallengeNotifications();
+  }, 5000);
 
   // IMPORTANT: the hash can contain a temporary Bulk Import state such as
   // #banks?bulk=1. Never use the raw query string as currentView because
@@ -790,6 +907,15 @@ async function loadBanks() {
   }
 }
 
+async function fetchDirectoryWithLastSeen(builderFn) {
+  const res = await builderFn('id,display_name,nickname,avatar_url,cover_url,bio,school,role,last_seen_at');
+  if (!res.error && res.data) {
+    res.data.forEach(p => { if (p.last_seen_at) recordUserLastSeen(p.id, p.last_seen_at); });
+    return res;
+  }
+  return await builderFn('id,display_name,nickname,avatar_url,cover_url,bio,school,role');
+}
+
 async function loadFriends() {
   if (isDemoSession || !supabase) {
     friends = [
@@ -813,11 +939,9 @@ async function loadFriends() {
     const { data: pending } = await supabase.from('friend_requests').select('id,sender_id,receiver_id,status').or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`).eq('status','pending');
     pendingFriendRequests = pending || [];
 
-    const { data: profs } = await supabase
-      .from('reviewee_directory')
-      .select('id, display_name, nickname, avatar_url, cover_url, bio, school, role')
-      .neq('id', user.id)
-      .limit(200);
+    const { data: profs } = await fetchDirectoryWithLastSeen(cols =>
+      supabase.from('reviewee_directory').select(cols).neq('id', user.id).limit(200)
+    );
     allPeople = profs || [];
   } catch (_err) {
     friends = [];
@@ -918,6 +1042,41 @@ async function checkUnreadMessages() {
     } else {
       alertBtn.classList.add('hidden');
     }
+  }
+}
+
+async function checkChallengeNotifications() {
+  if (!user) return;
+  const badge = $('navGamesBadge');
+  if (!badge) return;
+
+  let activeCount = 0;
+  if (isDemoSession || !supabase) {
+    activeCount = demoChallenges.filter(c =>
+      !['completed', 'declined', 'cancelled'].includes(c.status) &&
+      (c.opponent_id === user.id || c.mode === 'open' || c.mode === 'team')
+    ).length;
+  } else {
+    try {
+      const { data } = await supabase
+        .from('challenges')
+        .select('id, challenger_id, opponent_id, status, challenger_finished, opponent_finished')
+        .or(`challenger_id.eq.${user.id},opponent_id.eq.${user.id}`)
+        .in('status', ['pending', 'accepted', 'active']);
+
+      activeCount = (data || []).filter(c => {
+        if (c.status === 'pending' && c.opponent_id === user.id) return true;
+        const myDone = c.challenger_id === user.id ? c.challenger_finished : c.opponent_finished;
+        return !myDone && c.opponent_id === user.id;
+      }).length;
+    } catch (_err) {}
+  }
+
+  if (activeCount > 0) {
+    badge.textContent = activeCount;
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
   }
 }
 
@@ -1542,6 +1701,38 @@ function restorePracticeSession() {
   }
 }
 
+function seenPracticeStorageKey(bankId) {
+  return `sejane-seen-practice-${user?.id || 'guest'}-${bankId}`;
+}
+
+function getSeenPracticeIds(bankId) {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(seenPracticeStorageKey(bankId)) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+function markPracticeQuestionSeen(bankId, questionId) {
+  if (!bankId || !questionId) return;
+  const seen = getSeenPracticeIds(bankId);
+  seen.add(String(questionId));
+  localStorage.setItem(seenPracticeStorageKey(bankId), JSON.stringify([...seen]));
+}
+
+function resetSeenPracticeIds(bankId) {
+  localStorage.removeItem(seenPracticeStorageKey(bankId));
+}
+
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 window.practiceBank = async id => {
   const b = banks.find(x => x.id === id);
   if (!b) return;
@@ -1565,12 +1756,20 @@ window.practiceBank = async id => {
     return;
   }
 
-  // Randomize the question order for every new practice session.
-  loadedQuestions = [...loadedQuestions];
-  for (let i = loadedQuestions.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [loadedQuestions[i], loadedQuestions[j]] = [loadedQuestions[j], loadedQuestions[i]];
+  // Non-repeating random queue: exclude questions already answered in previous practice rounds
+  // until every single question in the bank has been exhausted, then start a fresh shuffled cycle.
+  let seenIds = getSeenPracticeIds(id);
+  let remaining = loadedQuestions.filter(q => !seenIds.has(String(q.id)));
+  if (!remaining.length) {
+    resetSeenPracticeIds(id);
+    seenIds = new Set();
+    remaining = [...loadedQuestions];
+    toast('🎉 Naubos na lahat ng questions! Nag-start ng bagong randomized cycle.');
+  } else if (seenIds.size > 0) {
+    toast(`Continuing unseen random questions (${remaining.length} of ${loadedQuestions.length} left bago maulit).`);
   }
+
+  loadedQuestions = shuffleArray(remaining);
 
   activeBank = b;
   quizQuestions = loadedQuestions;
@@ -1588,6 +1787,11 @@ function renderQuiz() {
   if (!q) return;
   const answered = Boolean(quizChecked[quizIndex]);
   const selected = quizAnswers[quizIndex];
+  const checkedIndices = Object.keys(quizChecked).filter(k => quizChecked[k]).map(Number);
+  const correctCount = checkedIndices.filter(i => quizAnswers[i] === quizQuestions[i]?.correct_answer).length;
+  const wrongCount = checkedIndices.length - correctCount;
+  const accuracyPct = checkedIndices.length ? Math.round((correctCount / checkedIndices.length) * 100) : 0;
+  const progressPct = Math.round((checkedIndices.length / quizQuestions.length) * 100);
 
   content.innerHTML = `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
@@ -1600,9 +1804,33 @@ function renderQuiz() {
       </div>
       <button type="button" class="logout" style="width:auto" onclick="window.backBanks()">Exit practice</button>
     </div>
-    <div style="display:flex;justify-content:space-between;margin:14px 0;font-size:13px;color:#94a3b8">
-      <span>Question ${quizIndex + 1} of ${quizQuestions.length}</span>
-      <span>${Object.keys(quizChecked).filter(k => quizChecked[k]).length} answered</span>
+
+    <div class="game-hud" style="margin:14px 0 10px">
+      <div class="game-hud-box">
+        <div class="game-hud-label">TAMA (CORRECT)</div>
+        <div class="game-hud-val" style="color:#10b981">✓ ${correctCount}</div>
+      </div>
+      <div class="game-hud-box">
+        <div class="game-hud-label">MALI (WRONG)</div>
+        <div class="game-hud-val" style="color:#f43f5e">✗ ${wrongCount}</div>
+      </div>
+      <div class="game-hud-box">
+        <div class="game-hud-label">ACCURACY</div>
+        <div class="game-hud-val" style="color:#00f0ff">${accuracyPct}%</div>
+      </div>
+      <div class="game-hud-box">
+        <div class="game-hud-label">PROGRESS</div>
+        <div class="game-hud-val" style="color:#f59e0b">${checkedIndices.length} / ${quizQuestions.length}</div>
+      </div>
+    </div>
+
+    <div class="challenge-progress" style="margin-bottom:10px" title="${progressPct}% completed">
+      <div style="width:${progressPct}%"></div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;margin:8px 0 14px;font-size:13px;color:#94a3b8">
+      <span>Question ${quizIndex + 1} of ${quizQuestions.length} (No-Repeat Random Deck)</span>
+      <span>${quizQuestions.length - checkedIndices.length} remaining · ${progressPct}% done</span>
     </div>
     <div style="font-size:16px;font-weight:600;margin:14px 0;line-height:1.5">${esc(q.question_text)}</div>
     <div id="choices" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
@@ -1644,6 +1872,10 @@ window.checkAnswer = choice => {
   if (!v) return toast('Select an answer first.');
   quizAnswers[quizIndex] = v;
   quizChecked[quizIndex] = true;
+  const currentQ = quizQuestions[quizIndex];
+  if (activeBank?.id && currentQ?.id) {
+    markPracticeQuestionSeen(activeBank.id, currentQ.id);
+  }
   savePracticeSession();
   renderQuiz();
 };
@@ -1661,11 +1893,18 @@ window.quizNext = () => {
     renderQuiz();
   } else {
     const correct = quizQuestions.filter((q, i) => quizAnswers[i] === q.correct_answer).length;
+    const wrong = quizQuestions.length - correct;
+    const pct = quizQuestions.length ? Math.round((correct / quizQuestions.length) * 100) : 0;
     content.innerHTML = `<div class="card">
       <h2>Practice session completed</h2>
-      <div class="mono" style="font-size:32px;font-weight:800;color:#00f0ff;margin:10px 0">${correct} / ${quizQuestions.length}</div>
+      <div class="mono" style="font-size:32px;font-weight:800;color:#00f0ff;margin:10px 0">${correct} / ${quizQuestions.length} (${pct}%)</div>
+      <div style="display:flex;gap:16px;margin-bottom:16px;font-size:15px">
+        <span style="color:#10b981;font-weight:800">✓ Tama: ${correct}</span>
+        <span style="color:#f43f5e;font-weight:800">✗ Mali: ${wrong}</span>
+      </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <button type="button" class="primary" onclick="window.reviewAll()">Review answers</button>
+        <button type="button" class="primary" onclick="window.practiceBank('${esc(activeBank.id)}')">▶ Practice Next Unseen Set</button>
+        <button type="button" class="primary" style="background:rgba(255,255,255,0.15);color:#fff;box-shadow:none" onclick="window.reviewAll()">Review answers</button>
         <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" onclick="window.backBanks()">Return to banks</button>
       </div>
     </div>`;
@@ -1693,6 +1932,137 @@ window.backBanks = async () => {
    - Fixed-height chat box (does not stretch screen when long)
    - Real-time "Active now" indicator only when truly online
    ============================================================ */
+
+/* ============================================================
+   UNSEND MESSAGE FOR YOU & FOR EVERYONE (PRIVATE & COMMUNITY)
+   ============================================================ */
+const UNSENT_EVERYONE_MARKER = '__SEJANE_UNSENT_EVERYONE__';
+
+function hiddenMessagesStorageKey(scope = 'private') {
+  return `sejane-hidden-${scope}-msgs-${user?.id || 'guest'}`;
+}
+
+function getHiddenMessageIds(scope = 'private') {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(hiddenMessagesStorageKey(scope)) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+function hideMessageForMe(scope, msgId) {
+  const set = getHiddenMessageIds(scope);
+  set.add(String(msgId));
+  localStorage.setItem(hiddenMessagesStorageKey(scope), JSON.stringify([...set]));
+}
+
+function isMessageUnsentForEveryone(m) {
+  return Boolean(m?.is_unsent) || m?.body === UNSENT_EVERYONE_MARKER;
+}
+
+window.openUnsendChoiceModal = (scope, msgId, isMine) => {
+  const existing = document.getElementById('unsendChoiceModal');
+  if (existing) existing.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'unsendChoiceModal';
+  modal.className = 'unsend-modal-backdrop';
+  modal.innerHTML = `
+    <div class="unsend-modal-card">
+      <h3 style="font-size:17px;margin-bottom:6px">Who do you want to unsend this message for?</h3>
+      <p class="muted" style="margin-bottom:14px">Choose whether to remove this message only from your screen or unsend it for everyone.</p>
+      <div style="display:flex;flex-direction:column;gap:9px">
+        ${isMine ? `
+          <button type="button" class="primary full" style="background:linear-gradient(135deg,#e11d48,#f43f5e);color:#fff" id="confirmUnsendEveryone">
+            🌐 Unsend for Everyone
+          </button>
+        ` : ''}
+        <button type="button" class="secondary full" style="padding:10px 14px" id="confirmUnsendForYou">
+          🙈 Unsend for You (Remove from my view)
+        </button>
+        <button type="button" class="logout full" id="cancelUnsendModal">Cancel</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  modal.onclick = e => {
+    if (e.target === modal) modal.remove();
+  };
+  $('cancelUnsendModal').onclick = () => modal.remove();
+
+  $('confirmUnsendForYou').onclick = async () => {
+    modal.remove();
+    hideMessageForMe(scope, msgId);
+    toast('Message removed for you.');
+    if (scope === 'private') await loadMessages(false);
+    else await loadCommunityChat(false);
+  };
+
+  if (isMine && $('confirmUnsendEveryone')) {
+    $('confirmUnsendEveryone').onclick = async () => {
+      modal.remove();
+      await executeUnsendForEveryone(scope, msgId);
+    };
+  }
+};
+
+async function executeUnsendForEveryone(scope, msgId) {
+  if (scope === 'private') {
+    if (isDemoSession || !supabase) {
+      const target = demoMessages.find(m => String(m.id) === String(msgId));
+      if (target) {
+        target.body = UNSENT_EVERYONE_MARKER;
+        target.is_unsent = true;
+        target.attachment_url = null;
+        target.attachment_name = null;
+      }
+      await loadMessages(false);
+      toast('Message unsent for everyone.');
+      return;
+    }
+    const { error } = await supabase
+      .from('messages')
+      .update({
+        body: UNSENT_EVERYONE_MARKER,
+        attachment_url: null,
+        attachment_name: null,
+        attachment_type: null
+      })
+      .eq('id', msgId)
+      .eq('sender_id', user.id);
+    if (error) return toast(`Could not unsend for everyone: ${error.message}`);
+    await loadMessages(false);
+    toast('Message unsent for everyone.');
+  } else {
+    if (isDemoSession || !supabase) {
+      const target = demoCommunityMessages.find(m => String(m.id) === String(msgId));
+      if (target) {
+        target.body = UNSENT_EVERYONE_MARKER;
+        target.is_unsent = true;
+        target.attachment_url = null;
+        target.attachment_name = null;
+      }
+      await loadCommunityChat(false);
+      toast('Community message unsent for everyone.');
+      return;
+    }
+    const { error } = await supabase
+      .from('community_messages')
+      .update({
+        body: UNSENT_EVERYONE_MARKER,
+        attachment_url: null,
+        attachment_name: null,
+        attachment_type: null
+      })
+      .eq('id', msgId)
+      .eq('sender_id', user.id);
+    if (error) return toast(`Could not unsend for everyone: ${error.message}`);
+    await loadCommunityChat(false);
+    toast('Community message unsent for everyone.');
+  }
+}
+
 window.openChat = id => {
   selectedFriend = id;
   markThreadRead(id);
@@ -1709,10 +2079,9 @@ async function renderChat() {
   if (isDemoSession || !supabase) {
     people = SEED_PEOPLE.filter(p => combinedIds.includes(p.id) || p.id !== user.id);
   } else if (combinedIds.length) {
-    const { data } = await supabase
-      .from('reviewee_directory')
-      .select('id, display_name, nickname, avatar_url, cover_url, bio, school, role')
-      .in('id', combinedIds);
+    const { data } = await fetchDirectoryWithLastSeen(cols =>
+      supabase.from('reviewee_directory').select(cols).in('id', combinedIds)
+    );
     people = data || [];
   }
 
@@ -1744,7 +2113,7 @@ async function renderChat() {
             </div>
             <div class="messenger-thread-meta">
               <div class="messenger-thread-name">${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</div>
-              <div class="messenger-thread-preview">${isUnread ? '🔴 Sent you a new message' : (p.nickname ? `@${esc(p.nickname)}` : (online ? 'Active now' : 'Tap to message'))}</div>
+              <div class="messenger-thread-preview" data-thread-preview-uid="${esc(p.id)}" data-is-unread="${isUnread}" data-nickname="${esc(p.nickname || '')}">${isUnread ? '🔴 Sent you a new message' : (p.nickname ? `@${esc(p.nickname)} · ${formatLastActiveText(p.id)}` : formatLastActiveText(p.id))}</div>
             </div>
             ${isUnread ? `<span class="messenger-unread-dot" title="Unread message"></span>` : ''}
           </button>`;
@@ -1763,7 +2132,7 @@ async function renderChat() {
             <div>
               <div style="font-weight:800;font-size:15px;color:#fff">${esc(activePerson.display_name || 'Reviewee')}${ceoBadge(activePerson.role === 'ceo')}</div>
               <div style="font-size:11.5px;color:${activeOnline ? '#22c55e' : '#94a3b8'}" data-presence-label="${esc(activePerson.id)}">
-                ${activeOnline ? '● Active now' : 'Offline'}${activePerson.nickname ? ` · @${esc(activePerson.nickname)}` : ''}
+                ${formatLastActiveText(activePerson.id)}
               </div>
             </div>
           </div>
@@ -1929,7 +2298,12 @@ async function loadMessages(forceScroll = false) {
     } catch (err) { toast(err.message); return; }
   }
 
-  const nextHtml = thread.map(m => renderMessengerBubble(
+  const hiddenPrivate = getHiddenMessageIds('private');
+  thread.forEach(m => {
+    if (m.sender_id && m.created_at) recordUserLastSeen(m.sender_id, m.created_at);
+  });
+  const visibleThread = thread.filter(m => !hiddenPrivate.has(String(m.id)));
+  const nextHtml = visibleThread.map(m => renderMessengerBubble(
     m,
     profilesMap.get(m.sender_id) || (m.sender_id === user.id ? profile : { display_name: 'Reviewee' }),
     reactions.filter(r => r.message_id === m.id)
@@ -1948,7 +2322,10 @@ async function loadMessages(forceScroll = false) {
 
   box.onclick = async e => {
     const unsend = e.target.closest('[data-msg-unsend]');
-    if (unsend) { await window.unsendMessage(unsend.dataset.msgUnsend); return; }
+    if (unsend) {
+      window.openUnsendChoiceModal('private', unsend.dataset.msgUnsend, unsend.dataset.isMine === 'true');
+      return;
+    }
     const btn = e.target.closest('.private-message-reaction[data-msg-id]');
     if (!btn) return;
     e.preventDefault();
@@ -1997,6 +2374,21 @@ async function togglePrivateMessageReaction(messageId, emoji) {
 
 function renderMessengerBubble(m, p, reactions = []) {
   const mine = m.sender_id === user.id;
+  const unsentAll = isMessageUnsentForEveryone(m);
+  if (unsentAll) {
+    return `<div class="msg-row ${mine ? 'mine' : ''}">
+      ${!mine ? avatarHTML(p, 32) : ''}
+      <div>
+        ${!mine ? `<div style="font-size:11px;color:#94a3b8;margin:0 0 3px 6px">${esc(p.display_name || 'Reviewee')}</div>` : ''}
+        <div class="msg-unsent-pill">🚫 ${mine ? 'You unsent a message' : `${esc(p.display_name || 'User')} unsent a message`}</div>
+        <div class="msg-action-bar" style="justify-content:${mine ? 'flex-end' : 'flex-start'}">
+          <button type="button" class="unsend-choice-btn" data-msg-unsend="${esc(m.id)}" data-is-mine="false">Remove for you</button>
+          <span style="font-size:10px;color:#64748b">${new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+        </div>
+      </div>
+    </div>`;
+  }
+
   const isImage = (m.attachment_type || '').startsWith('image/') || /\.(png|jpg|jpeg|webp|gif)$/i.test(m.attachment_url || '');
   const attachment = m.attachment_url
     ? (isImage
@@ -2018,9 +2410,9 @@ function renderMessengerBubble(m, p, reactions = []) {
         ${attachment}
       </div>
       <div class="message-reactions" style="margin-top:4px">${reactionBar}</div>
-      ${mine ? `<button type="button" class="chat-delete-btn unsend-message-btn" data-msg-unsend="${esc(m.id)}">Unsend</button>` : ''}
-      <div style="font-size:10px;color:#64748b;margin-top:3px;text-align:${mine ? 'right' : 'left'}">
-        ${new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+      <div class="msg-action-bar" style="justify-content:${mine ? 'flex-end' : 'flex-start'}">
+        <button type="button" class="unsend-choice-btn" data-msg-unsend="${esc(m.id)}" data-is-mine="${mine}">${mine ? 'Unsend' : 'Remove for you'}</button>
+        <span style="font-size:10px;color:#64748b">${new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
       </div>
     </div>
   </div>`;
@@ -2032,7 +2424,24 @@ function renderMessengerBubble(m, p, reactions = []) {
 let demoWallPosts = [];
 let demoWallComments = [];
 let demoWallReactions = [];
+let demoWallCommentReactions = [];
 let wallReplyTarget = null;
+
+function commentReactionsStorageKey() {
+  return 'sejane-wall-comment-reactions-v1';
+}
+
+function getLocalCommentReactions() {
+  try {
+    return JSON.parse(localStorage.getItem(commentReactionsStorageKey()) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalCommentReactions(list) {
+  localStorage.setItem(commentReactionsStorageKey(), JSON.stringify(list));
+}
 
 async function renderCommunityWall() {
   content.innerHTML = `<div class="feature-page">
@@ -2069,7 +2478,7 @@ async function createWallPost(e) {
 async function loadCommunityWall() {
   const feed = $('wallFeed');
   if (!feed) return;
-  let posts = [], comments = [], reactions = [];
+  let posts = [], comments = [], reactions = [], commentReactions = getLocalCommentReactions();
   if (isDemoSession || !supabase) {
     posts = demoWallPosts; comments = demoWallComments; reactions = demoWallReactions;
   } else {
@@ -2086,6 +2495,11 @@ async function loadCommunityWall() {
       ]);
       if (!c.error) comments = c.data || [];
       if (!r.error) reactions = r.data || [];
+      const commentIds = comments.map(cm => cm.id);
+      if (commentIds.length) {
+        const cr = await supabase.from('wall_comment_reactions').select('comment_id,user_id,emoji').in('comment_id', commentIds);
+        if (!cr.error && Array.isArray(cr.data)) commentReactions = cr.data;
+      }
     }
   }
   feed.innerHTML = posts.map(post => {
@@ -2102,7 +2516,33 @@ async function loadCommunityWall() {
       <p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0">${esc(post.body)}</p>
       <div class="message-reactions" style="margin-bottom:12px">${reactionButtons}</div>
       <div style="border-top:1px solid var(--border-hv);padding-top:10px">
-        ${postComments.map(c => `<div style="display:flex;gap:8px;margin:8px 0;align-items:flex-start"><div>${avatarHTML(c.profiles,28)}</div><div style="background:var(--bg-panel);border-radius:12px;padding:8px 11px;min-width:0;flex:1"><b>${esc(c.profiles?.display_name || 'Reviewee')}</b><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(c.body)}</div><small class="muted">${new Date(c.created_at).toLocaleString()}</small><div style="margin-top:5px"><button type="button" class="secondary wall-reply-btn" data-wall-reply="${esc(c.id)}" data-wall-reply-name="${esc(c.profiles?.display_name || 'Reviewee')}" data-wall-reply-post="${esc(post.id)}">↩ Reply</button></div></div></div>`).join('')}
+        ${postComments.map(c => {
+          const isCommentMine = c.author_id === user.id;
+          const isPostOwner = post.author_id === user.id;
+          const canDeleteComment = isCommentMine || isPostOwner;
+          const isReplyItem = String(c.body || '').startsWith('↩ Reply to ');
+          const cReacts = commentReactions.filter(cr => String(cr.comment_id) === String(c.id));
+          const cReactionBar = ['👍','❤️','😂','🔥','👏'].map(emoji => {
+            const grp = cReacts.filter(cr => cr.emoji === emoji);
+            const sel = grp.some(cr => cr.user_id === user.id);
+            return `<button type="button" class="wall-comment-react ${sel ? 'selected' : ''}" data-wall-comment-react="${esc(c.id)}" data-emoji="${emoji}">${emoji} <span>${grp.length || ''}</span></button>`;
+          }).join('');
+          return `<div style="display:flex;gap:8px;margin:8px 0;align-items:flex-start;${isReplyItem ? 'margin-left:26px;' : ''}">
+            <div>${avatarHTML(c.profiles,28)}</div>
+            <div style="background:var(--bg-panel);border-radius:12px;padding:8px 11px;min-width:0;flex:1;border:1px solid rgba(148,163,184,0.14)">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <div><b>${esc(c.profiles?.display_name || 'Reviewee')}</b>${ceoBadge(c.profiles?.role === 'ceo')}</div>
+                ${canDeleteComment ? `<button type="button" class="wall-comment-del-btn" data-wall-comment-delete="${esc(c.id)}" data-wall-post-id="${esc(post.id)}" title="${isCommentMine ? 'Delete your comment' : 'Delete comment on your post'}">🗑 Delete</button>` : ''}
+              </div>
+              <div style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px">${esc(c.body)}</div>
+              <small class="muted">${new Date(c.created_at).toLocaleString()}</small>
+              <div class="wall-comment-actions">
+                ${cReactionBar}
+                <button type="button" class="secondary wall-reply-btn" data-wall-reply="${esc(c.id)}" data-wall-reply-name="${esc(c.profiles?.display_name || 'Reviewee')}" data-wall-reply-post="${esc(post.id)}">↩ Reply</button>
+              </div>
+            </div>
+          </div>`;
+        }).join('')}
         <form data-wall-comment-form="${esc(post.id)}" style="display:flex;gap:8px;margin-top:10px;align-items:center"><input name="comment" maxlength="1000" placeholder="Write a comment…" required style="min-width:0;flex:1"><button class="secondary" type="button" data-wall-clear-reply style="display:none">Cancel reply</button><button class="primary" type="submit">Comment</button></form>
       </div>
     </article>`;
@@ -2111,6 +2551,12 @@ async function loadCommunityWall() {
   feed.onclick = async e => {
     const react = e.target.closest('[data-wall-react]');
     if (react) return toggleWallReaction(react.dataset.wallReact, react.dataset.emoji);
+    const cReact = e.target.closest('[data-wall-comment-react]');
+    if (cReact) return toggleWallCommentReaction(cReact.dataset.wallCommentReact, cReact.dataset.emoji);
+    const delComment = e.target.closest('[data-wall-comment-delete]');
+    if (delComment && confirm('Delete this comment?')) {
+      return deleteWallComment(delComment.dataset.wallCommentDelete, delComment.dataset.wallPostId);
+    }
     const reply = e.target.closest('[data-wall-reply]');
     if (reply) {
       wallReplyTarget = { id: reply.dataset.wallReply, postId: reply.dataset.wallReplyPost, name: reply.dataset.wallReplyName };
@@ -2167,6 +2613,45 @@ async function toggleWallReaction(postId, emoji) {
     const { error } = await supabase.from('wall_reactions').insert({ post_id: postId, user_id: user.id, emoji });
     if (error) return toast(error.message);
   }
+  await loadCommunityWall();
+}
+
+
+async function toggleWallCommentReaction(commentId, emoji) {
+  const local = getLocalCommentReactions();
+  const idx = local.findIndex(r => String(r.comment_id) === String(commentId) && r.user_id === user.id && r.emoji === emoji);
+  if (idx >= 0) local.splice(idx, 1);
+  else local.push({ comment_id: commentId, user_id: user.id, emoji });
+  saveLocalCommentReactions(local);
+
+  if (!isDemoSession && supabase) {
+    try {
+      const { data: existing } = await supabase
+        .from('wall_comment_reactions')
+        .select('comment_id')
+        .eq('comment_id', commentId)
+        .eq('user_id', user.id)
+        .eq('emoji', emoji)
+        .maybeSingle();
+      if (existing) {
+        await supabase.from('wall_comment_reactions').delete().eq('comment_id', commentId).eq('user_id', user.id).eq('emoji', emoji);
+      } else {
+        await supabase.from('wall_comment_reactions').insert({ comment_id: commentId, user_id: user.id, emoji });
+      }
+    } catch (_) {}
+  }
+  await loadCommunityWall();
+}
+
+async function deleteWallComment(commentId, postId) {
+  if (isDemoSession || !supabase) {
+    demoWallComments = demoWallComments.filter(c => String(c.id) !== String(commentId));
+    toast('Comment deleted.');
+    return loadCommunityWall();
+  }
+  const { error } = await supabase.from('wall_comments').delete().eq('id', commentId);
+  if (error) return toast(`Could not delete comment: ${error.message}`);
+  toast('Comment deleted.');
   await loadCommunityWall();
 }
 
@@ -2255,8 +2740,29 @@ async function loadCommunityChat(forceScroll = false) {
     }
   }
 
-  el.innerHTML = messages.map(m => {
+  const hiddenComm = getHiddenMessageIds('community');
+  messages.forEach(m => {
+    if (m.sender_id && m.created_at) recordUserLastSeen(m.sender_id, m.created_at);
+  });
+  const visibleCommMessages = messages.filter(m => !hiddenComm.has(String(m.id)));
+
+  el.innerHTML = visibleCommMessages.map(m => {
     const mine = m.sender_id === user.id;
+    const unsentAll = isMessageUnsentForEveryone(m);
+    if (unsentAll) {
+      return `<div class="chat-message ${mine ? 'mine' : ''}">
+        <div class="chat-avatar">${avatarHTML(m.profiles, 32)}</div>
+        <div style="min-width:0;max-width:82%">
+          <div class="chat-name">${esc(m.profiles?.display_name || 'Member')}${ceoBadge(m.profiles?.role === 'ceo')}</div>
+          <div class="msg-unsent-pill">🚫 ${mine ? 'You unsent a message' : `${esc(m.profiles?.display_name || 'Member')} unsent a message`}</div>
+          <div class="msg-action-bar" style="justify-content:${mine ? 'flex-end' : 'flex-start'}">
+            <button type="button" class="unsend-choice-btn" data-comm-unsend="${esc(m.id)}" data-is-mine="false">Remove for you</button>
+            <small>${new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>
+          </div>
+        </div>
+      </div>`;
+    }
+
     const msgReacts = reactions.filter(r => r.message_id === m.id);
     const reactionBar = ['👍', '❤️', '😂', '🔥', '👏'].map(emoji => {
       const group = msgReacts.filter(r => (r.emoji || r.reaction) === emoji);
@@ -2275,18 +2781,26 @@ async function loadCommunityChat(forceScroll = false) {
     return `<div class="chat-message ${mine ? 'mine' : ''}">
       <div class="chat-avatar">${avatarHTML(m.profiles, 32)}</div>
       <div style="min-width:0;max-width:82%">
-        <div class="chat-name">${esc(m.profiles?.display_name || 'Member')}${ceoBadge(m.profiles?.role === 'ceo')}</div>
+        <div class="chat-name">${esc(m.profiles?.display_name || 'Member')}${ceoBadge(m.profiles?.role === 'ceo')} · <span data-last-active-uid="${esc(m.sender_id)}" style="color:${isUserOnline(m.sender_id) ? '#22c55e' : '#94a3b8'}">${formatLastActiveText(m.sender_id)}</span></div>
         <div class="chat-bubble">
           ${esc(m.body || '')}
           ${attachment ? `<div class="chat-attachment">${attachment}</div>` : ''}
         </div>
         <div class="message-reactions">${reactionBar}</div>
-        <small>${new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>
+        <div class="msg-action-bar" style="justify-content:${mine ? 'flex-end' : 'flex-start'}">
+          <button type="button" class="unsend-choice-btn" data-comm-unsend="${esc(m.id)}" data-is-mine="${mine}">${mine ? 'Unsend' : 'Remove for you'}</button>
+          <small>${new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>
+        </div>
       </div>
     </div>`;
   }).join('') || '<div class="muted">No messages yet. Start the conversation!</div>';
 
   el.onclick = async e => {
+    const unsend = e.target.closest('[data-comm-unsend]');
+    if (unsend) {
+      window.openUnsendChoiceModal('community', unsend.dataset.commUnsend, unsend.dataset.isMine === 'true');
+      return;
+    }
     const btn = e.target.closest('.message-reaction[data-msg-id]');
     if (!btn) return;
     e.preventDefault();
@@ -2799,19 +3313,34 @@ window.createChallenge = async () => {
 
   if (!pool.length) return toast('Selected question bank has no questions yet.');
 
-  const shuffleQuestions = source => {
-    const copy = [...source];
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-    }
-    return copy;
-  };
-  const selectedQuestions = [];
-  while (selectedQuestions.length < questionCount) {
-    const round = shuffleQuestions(pool);
-    selectedQuestions.push(...round.slice(0, questionCount - selectedQuestions.length));
+  const seenChalKey = `sejane-seen-challenge-${user?.id || 'guest'}-${bankId}`;
+  let seenChalIds = new Set();
+  try { seenChalIds = new Set(JSON.parse(localStorage.getItem(seenChalKey) || '[]')); } catch {}
+
+  let unseenPool = pool.filter(q => !seenChalIds.has(String(q.id)));
+  if (!unseenPool.length) {
+    seenChalIds = new Set();
+    unseenPool = [...pool];
   }
+
+  const selectedQuestions = [];
+  let currentUnseen = shuffleArray(unseenPool);
+
+  while (selectedQuestions.length < questionCount) {
+    if (currentUnseen.length > 0) {
+      const take = currentUnseen.splice(0, questionCount - selectedQuestions.length);
+      take.forEach(q => {
+        selectedQuestions.push(q);
+        seenChalIds.add(String(q.id));
+      });
+    } else {
+      // All questions in the bank have now been used once; reset cycle and continue without duplicates inside the same round
+      seenChalIds = new Set();
+      currentUnseen = shuffleArray(pool);
+    }
+  }
+
+  try { localStorage.setItem(seenChalKey, JSON.stringify([...seenChalIds])); } catch {}
 
   if (isDemoSession || !supabase) {
     const newChal = {
@@ -2840,6 +3369,48 @@ window.createChallenge = async () => {
 
   try {
     const questionIds = selectedQuestions.map(q => q.id);
+
+    if (mode === 'open') {
+      const recipients = peopleListForChallengeInvites();
+      if (!recipients.length) return toast('No other reviewees available for an open challenge.');
+
+      const challengeRows = recipients.map(p => ({
+        challenger_id: user.id,
+        opponent_id: p.id,
+        bank_id: bankId,
+        mode: '1v1',
+        status: 'pending',
+        question_ids: questionIds,
+        question_count: questionCount,
+        time_limit_seconds: 30,
+        challenger_score: 0,
+        opponent_score: 0
+      }));
+
+      const { data: createdList, error: openErr } = await supabase
+        .from('challenges')
+        .insert(challengeRows)
+        .select();
+      if (openErr) throw openErr;
+
+      const inviteRows = recipients.map(p => ({
+        sender_id: user.id,
+        receiver_id: p.id,
+        body: `🌐 Open Challenge Invite! ${profile?.display_name || 'A reviewee'} challenged everyone in ${bank?.title || 'Question Bank'}. Open Games Arena to accept!`
+      }));
+      await supabase.from('messages').insert(inviteRows);
+
+      toast(`Open Challenge sent to all ${recipients.length} reviewees!`);
+      checkChallengeNotifications();
+      if (createdList && createdList.length) {
+        startGameArenaMatch({ ...createdList[0], questions: selectedQuestions });
+      } else {
+        loadChallenges();
+        loadChallengeLeaderboard();
+      }
+      return;
+    }
+
     const { data: inserted, error } = await supabase
       .from('challenges')
       .insert({
@@ -2847,7 +3418,7 @@ window.createChallenge = async () => {
         opponent_id: mode === '1v1' ? opponentId : null,
         bank_id: bankId,
         mode,
-        status: mode === 'team' || mode === 'open' ? 'active' : 'pending',
+        status: mode === 'team' ? 'active' : 'pending',
         question_ids: questionIds,
         question_count: questionCount,
         time_limit_seconds: 30,
@@ -2871,11 +3442,8 @@ window.createChallenge = async () => {
       return;
     }
 
-    if (mode === 'open') {
-      const inviteRows = peopleListForChallengeInvites().map(p => ({ sender_id: user.id, receiver_id: p.id, body: `🌐 Open Challenge Invite! ${profile?.display_name || 'A reviewee'} invited you to a multiplayer quiz challenge — ${bank?.title || 'Question Bank'}` }));
-      if (inviteRows.length) await supabase.from('messages').insert(inviteRows);
-    }
-    toast(`${mode === 'open' ? 'Open challenge' : 'Challenge'} sent (${questionCount} questions · 30s each)!`);
+    toast(`Challenge sent (${questionCount} questions · 30s each)!`);
+    checkChallengeNotifications();
     loadChallenges();
     loadChallengeLeaderboard();
   } catch (err) {
@@ -3258,8 +3826,8 @@ function renderFriends() {
   <div class="card" style="margin-top:16px">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
       <div>
-        <h2>🟢 All Reviewees Status (Online &amp; Offline)</h2>
-        <p class="muted">Live presence across all registered reviewees.</p>
+        <h2>🟢 All Members Activity &amp; Last Active Status</h2>
+        <p class="muted">Live online status and exact last active time for every registered member.</p>
       </div>
       <span id="revieweeOnlineSummary" class="scada-pill">Checking status…</span>
     </div>
@@ -3318,7 +3886,7 @@ async function loadFriendPanel() {
     const pendingIds = (requests || []).map(r => r.sender_id);
     let requestPeople = [];
     if (pendingIds.length) {
-      const { data } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').in('id', pendingIds);
+      const { data } = await fetchDirectoryWithLastSeen(cols => supabase.from('reviewee_directory').select(cols).in('id', pendingIds));
       requestPeople = data || [];
     }
     $('requestsList').innerHTML = (requests || []).length
@@ -3327,7 +3895,7 @@ async function loadFriendPanel() {
 
     let directory = allPeople || [];
     if (!directory.length) {
-      const { data } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').neq('id', user.id).limit(60);
+      const { data } = await fetchDirectoryWithLastSeen(cols => supabase.from('reviewee_directory').select(cols).neq('id', user.id).limit(200));
       directory = data || [];
       allPeople = directory;
     }
@@ -3338,7 +3906,7 @@ async function loadFriendPanel() {
       $('friendsList').innerHTML = '<div class="muted">Add fellow reviewees to connect.</div>';
       return;
     }
-    const { data: people, error: peopleErr } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').in('id', friendIds);
+    const { data: people, error: peopleErr } = await fetchDirectoryWithLastSeen(cols => supabase.from('reviewee_directory').select(cols).in('id', friendIds));
     if (peopleErr) throw peopleErr;
     $('friendsList').innerHTML = (people || []).map(personFriendRow).join('') || '<div class="muted">No friend profiles found.</div>';
   } catch (err) {
@@ -3351,14 +3919,14 @@ function personDirectoryRow(p, isFriend) {
   const outgoing = pendingFriendRequests.find(r => r.sender_id === user.id && r.receiver_id === p.id && r.status === 'pending');
   const incoming = pendingFriendRequests.find(r => r.sender_id === p.id && r.receiver_id === user.id && r.status === 'pending');
   return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)">
-    <button type="button" class="secondary" style="display:flex;align-items:center;gap:9px;text-align:left;min-width:0" onclick="window.viewRevieweeProfile('${p.id}')">${avatarHTML(p,34)}<span><b>${esc(p.display_name || 'Reviewee')}</b><small style="display:block;color:var(--muted)">${online ? '● Active now' : '○ Offline'} · View profile</small></span></button>
+    <button type="button" class="secondary" style="display:flex;align-items:center;gap:9px;text-align:left;min-width:0" onclick="window.viewRevieweeProfile('${p.id}')">${avatarHTML(p,34)}<span><b>${esc(p.display_name || 'Reviewee')}</b><small style="display:block;color:${online ? '#22c55e' : 'var(--muted)'}" data-last-active-uid="${esc(p.id)}">${formatLastActiveText(p.id)}</small></span></button>
     ${isFriend ? '<span class="muted">Friends</span>' : outgoing ? `<button type="button" class="secondary" style="padding:6px 10px;font-size:12px" onclick="window.unsendReq('${outgoing.id}')">Friend Request Sent · Unsend</button>` : incoming ? `<button type="button" class="primary" style="padding:6px 10px;font-size:12px" onclick="window.acceptReq('${incoming.id}')">Accept Request</button>` : `<button type="button" class="primary" style="padding:6px 10px;font-size:12px" onclick="window.sendReq('${p.id}')">Add friend</button>`}
   </div>`;
 }
 function personFriendRow(p) {
   const online = isUserOnline(p.id);
   return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)">
-    <button type="button" class="secondary" style="display:flex;align-items:center;gap:9px;text-align:left" onclick="window.viewRevieweeProfile('${p.id}')">${avatarHTML(p,36)}<span><b>${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</b><small style="display:block;color:${online ? '#22c55e' : 'var(--muted)'}">${online ? '● Active now' : '○ Offline'} · View profile</small></span></button>
+    <button type="button" class="secondary" style="display:flex;align-items:center;gap:9px;text-align:left" onclick="window.viewRevieweeProfile('${p.id}')">${avatarHTML(p,36)}<span><b>${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</b><small style="display:block;color:${online ? '#22c55e' : 'var(--muted)'}" data-last-active-uid="${esc(p.id)}">${formatLastActiveText(p.id)}</small></span></button>
     <button type="button" class="primary" style="padding:6px 10px;font-size:12px" onclick="window.openChat('${p.id}')">Message</button>
   </div>`;
 }
@@ -3367,18 +3935,19 @@ window.viewRevieweeProfile = async (id, returnView = 'friends') => {
   let p = null;
   if (isDemoSession || !supabase) p = SEED_PEOPLE.find(x => x.id === id) || null;
   else {
-    const { data, error } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').eq('id', id).maybeSingle();
+    const { data, error } = await fetchDirectoryWithLastSeen(cols => supabase.from('reviewee_directory').select(cols).eq('id', id).maybeSingle());
     if (error) return toast(`Profile unavailable: ${error.message}. Run the supplied profile SQL patch.`);
     p = data;
   }
   if (!p) return toast('Profile not found.');
   const isFriend = friends.some(f => (f.sender_id === user.id && f.receiver_id === id) || (f.receiver_id === user.id && f.sender_id === id)) && friends.some(f => f.status === 'accepted');
+  if (p.last_seen_at) recordUserLastSeen(p.id, p.last_seen_at);
   const online = isUserOnline(id);
   const backLabel = returnView === 'chat' ? '← Back to Conversation' : '← Back to Reviewees & Friends';
   content.innerHTML = `<div class="card" style="max-width:760px;margin:0 auto">
     <button type="button" class="secondary" onclick="window.navigateToView('${esc(returnView)}')">${backLabel}</button>
     <div style="height:170px;border-radius:14px;margin:16px 0;background:${p.cover_url ? `linear-gradient(90deg,rgba(3,21,27,.35),rgba(3,21,27,.1)),url('${esc(p.cover_url)}') center/cover` : 'linear-gradient(120deg,#063a48,#087b91)'}"></div>
-    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">${avatarHTML(p,88)}<div><h2>${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</h2><div style="color:${online ? '#22c55e' : 'var(--muted)'};font-size:13px">${online ? '● Active now' : '○ Offline'}</div>${p.nickname ? `<div class="muted">@${esc(p.nickname)}</div>` : ''}</div></div>
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">${avatarHTML(p,88)}<div><h2>${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</h2><div style="color:${online ? '#22c55e' : 'var(--muted)'};font-size:13px" data-last-active-uid="${esc(p.id)}">${formatLastActiveText(p.id)}</div>${p.nickname ? `<div class="muted">@${esc(p.nickname)}</div>` : ''}</div></div>
     <div style="margin-top:18px"><h3>About</h3><p class="muted" style="white-space:pre-wrap">${esc(p.bio || 'No bio added yet.')}</p>${p.school ? `<p class="muted">School: ${esc(p.school)}</p>` : ''}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px">${isFriend ? `<button type="button" class="primary" onclick="window.openChat('${id}')">💬 Message friend</button>` : `<button type="button" class="primary" onclick="window.sendReq('${id}')">＋ Add friend</button><span class="muted" style="align-self:center">You can message this reviewee after becoming friends.</span>`}</div>
   </div>`;
@@ -3391,7 +3960,7 @@ window.searchPeople = async () => {
   if (isDemoSession || !supabase) {
     results = SEED_PEOPLE.filter(p => p.id !== user.id && `${p.display_name} ${p.nickname || ''}`.toLowerCase().includes(term.toLowerCase()));
   } else {
-    const { data, error } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url,cover_url,bio,school,role').or(`display_name.ilike.%${term}%,nickname.ilike.%${term}%`).neq('id', user.id).limit(20);
+    const { data, error } = await fetchDirectoryWithLastSeen(cols => supabase.from('reviewee_directory').select(cols).or(`display_name.ilike.%${term}%,nickname.ilike.%${term}%`).neq('id', user.id).limit(20));
     if (error) return toast(`Search unavailable: ${error.message}. Run the supplied profile SQL patch.`);
     results = data || [];
   }
