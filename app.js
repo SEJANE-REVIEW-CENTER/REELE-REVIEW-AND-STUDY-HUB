@@ -1807,11 +1807,11 @@ function renderQuiz() {
 
     <div class="game-hud" style="margin:14px 0 10px">
       <div class="game-hud-box">
-        <div class="game-hud-label">TAMA (CORRECT)</div>
+        <div class="game-hud-label">TAMA</div>
         <div class="game-hud-val" style="color:#10b981">✓ ${correctCount}</div>
       </div>
       <div class="game-hud-box">
-        <div class="game-hud-label">MALI (WRONG)</div>
+        <div class="game-hud-label">MALI</div>
         <div class="game-hud-val" style="color:#f43f5e">✗ ${wrongCount}</div>
       </div>
       <div class="game-hud-box">
