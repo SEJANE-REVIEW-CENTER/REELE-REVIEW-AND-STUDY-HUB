@@ -298,7 +298,7 @@ let demoMessages = [
     id: 'm2',
     sender_id: 'peer-01',
     receiver_id: 'demo-user-id',
-    body: 'Tara 1v1 or Team Challenge mamaya sa AC Circuits!',
+    body: 'Join a 1v1 or Team Challenge later for AC Circuits!',
     created_at: new Date(Date.now() - 30000).toISOString()
   }
 ];
@@ -318,7 +318,7 @@ let demoCommunityMessages = [
   {
     id: 'cm-1',
     sender_id: 'ceo-sejane-id',
-    body: 'Good luck sa lahat ng REE Reviewees! Drop your questions or formulas here.',
+    body: 'Good luck to all REE reviewees! Share your questions or formulas here.',
     created_at: new Date(Date.now() - 360000).toISOString(),
     profiles: { display_name: 'Engr. Jan Andrie G. Sejane', avatar_url: '2x2.webp', role: 'ceo' }
   }
@@ -327,7 +327,9 @@ let demoCommunityReactions = [
   { message_id: 'cm-1', user_id: 'peer-01', emoji: '🔥' }
 ];
 let demoPrivateReactions = [];
+let demoAnnouncementReactions = [];
 let demoChallenges = [];
+let demoOrganization = { background: '', members: [] };
 
 function toast(msg) {
   const t = $('toast');
@@ -578,6 +580,7 @@ function renderMenuHub() {
 
   const items = [
     ...(isCeoAccount(user?.email, profile?.role) ? [{ view: 'admin', ico: '👑', title: 'CEO · Member Activity', desc: 'View registered reviewees, sign-up dates & recent logins' }] : []),
+    { view: 'about', ico: 'ℹ', title: 'About', desc: 'Organization background, leadership and member profiles' },
     { view: 'dashboard', ico: '▦', title: 'Control Dashboard', desc: 'Overview, stats, board exam countdown & timer' },
     { view: 'banks', ico: '▤', title: 'Question Banks', desc: 'Browse subject banks for the selected engineering portal' },
     { view: 'friends', ico: '♧', title: 'Reviewees & Friends', desc: 'Find reviewees, accept requests & connect' },
@@ -780,7 +783,7 @@ async function startApp(u) {
   if (hashView && Object.prototype.hasOwnProperty.call({
     menu:1, admin:1, dashboard:1, banks:1, friends:1, chat:1,
     profile:1, study:1, resources:1, community:1, games:1, wall:1,
-    settings:1, journal:1, announcements:1
+    settings:1, journal:1, announcements:1, about:1
   }, hashView)) {
     currentView = hashView;
   }
@@ -1099,7 +1102,8 @@ function render() {
     wall: 'Community Wall',
     settings: 'Theme & settings',
     journal: 'Study Journal & Notes',
-    announcements: 'Announcements'
+    announcements: 'Announcements',
+    about: 'About Sejane REE Review and Study Hub'
   };
 
   $('pageTitle').textContent = titles[currentView] || 'Study dashboard';
@@ -1119,7 +1123,8 @@ function render() {
     wall: renderCommunityWall,
     settings: renderSettings,
     journal: renderJournal,
-    announcements: renderAnnouncements
+    announcements: renderAnnouncements,
+    about: renderAboutPage
   };
   (views[currentView] || renderDashboard)();
   content.classList.remove('view-pop-in');
@@ -1764,7 +1769,7 @@ window.practiceBank = async id => {
     resetSeenPracticeIds(id);
     seenIds = new Set();
     remaining = [...loadedQuestions];
-    toast('🎉 Naubos na lahat ng questions! Nag-start ng bagong randomized cycle.');
+    toast('🎉 All questions have been used. A new randomized cycle has started.');
   } else if (seenIds.size > 0) {
     toast(`Continuing unseen random questions (${remaining.length} of ${loadedQuestions.length} left bago maulit).`);
   }
@@ -1807,11 +1812,11 @@ function renderQuiz() {
 
     <div class="game-hud" style="margin:14px 0 10px">
       <div class="game-hud-box">
-        <div class="game-hud-label">TAMA</div>
+        <div class="game-hud-label">CORRECT</div>
         <div class="game-hud-val" style="color:#10b981">✓ ${correctCount}</div>
       </div>
       <div class="game-hud-box">
-        <div class="game-hud-label">MALI</div>
+        <div class="game-hud-label">WRONG</div>
         <div class="game-hud-val" style="color:#f43f5e">✗ ${wrongCount}</div>
       </div>
       <div class="game-hud-box">
@@ -2740,6 +2745,17 @@ async function loadCommunityChat(forceScroll = false) {
     }
   }
 
+  const reactionUserIds = [...new Set(reactions.map(r => r.user_id).filter(Boolean))];
+  let reactionNames = new Map();
+  if (isDemoSession || !supabase) {
+    reactionNames = new Map(reactionUserIds.map(id => [id,
+      (allPeople.find(p => p.id === id) || SEED_PEOPLE.find(p => p.id === id))?.display_name || (id === user.id ? profile?.display_name : 'Member') || 'Member'
+    ]));
+  } else if (reactionUserIds.length) {
+    const { data: people } = await supabase.from('profiles').select('id,display_name').in('id', reactionUserIds);
+    reactionNames = new Map((people || []).map(p => [p.id, p.display_name || 'Member']));
+  }
+
   const hiddenComm = getHiddenMessageIds('community');
   messages.forEach(m => {
     if (m.sender_id && m.created_at) recordUserLastSeen(m.sender_id, m.created_at);
@@ -2767,8 +2783,10 @@ async function loadCommunityChat(forceScroll = false) {
     const reactionBar = ['👍', '❤️', '😂', '🔥', '👏'].map(emoji => {
       const group = msgReacts.filter(r => (r.emoji || r.reaction) === emoji);
       const selected = group.some(r => r.user_id === user.id);
-      return `<button type="button" class="message-reaction ${selected ? 'selected' : ''}" data-msg-id="${esc(m.id)}" data-emoji="${emoji}">
-        ${emoji} <span>${group.length || ''}</span>
+      const names = group.map(r => reactionNames.get(r.user_id) || 'Member');
+      const who = names.length ? `<small class="reaction-names" style="display:block;font-size:10px;opacity:.78;max-width:180px;white-space:normal">${esc(names.join(', '))}</small>` : '';
+      return `<button type="button" class="message-reaction ${selected ? 'selected' : ''}" data-msg-id="${esc(m.id)}" data-emoji="${emoji}" title="${esc(names.join(', ') || 'Be the first to react')}">
+        ${emoji} <span>${group.length || ''}</span>${who}
       </button>`;
     }).join('');
 
@@ -3489,7 +3507,8 @@ async function loadChallenges() {
       const oppName = c.mode === 'team' ? 'Team Squad Match' : (c.challenger_id === user.id ? (c.opponent?.display_name || 'Opponent') : (c.profiles?.display_name || 'Challenger'));
       const canAccept = c.opponent_id === user.id && c.status === 'pending';
       const canPlay = c.status === 'accepted' || c.status === 'active';
-      return `<div class="challenge-row"><span><b>${c.mode === 'open' ? '🌐 OPEN' : c.mode === 'team' ? '🛡️ TEAM' : '⚔️ 1v1'} · ${esc(oppName)}</b><small>Status: ${esc(c.status)} · ${c.question_count || c.question_ids?.length || 10} Qs · 30s/Q</small></span>${canAccept ? `<button type="button" class="primary" onclick="window.acceptChallenge('${c.id}')">Accept</button>` : ''}${canPlay ? `<button type="button" class="primary" onclick="window.launchDbChallenge('${c.id}')">🎮 Enter Game</button>` : ''}</div>`;
+      const canCancel = c.challenger_id === user.id && c.status === 'pending';
+      return `<div class="challenge-row"><span><b>${c.mode === 'open' ? '🌐 OPEN' : c.mode === 'team' ? '🛡️ TEAM' : '⚔️ 1v1'} · ${esc(oppName)}</b><small>Status: ${esc(c.status)} · ${c.question_count || c.question_ids?.length || 10} Qs · 30s/Q</small></span>${canAccept ? `<button type="button" class="primary" onclick="window.acceptChallenge('${c.id}')">Accept</button>` : ''}${canPlay ? `<button type="button" class="primary" onclick="window.launchDbChallenge('${c.id}')">🎮 Enter Game</button>` : ''}${canCancel ? `<button type="button" class="secondary" onclick="window.cancelChallenge('${c.id}')">Cancel</button>` : ''}</div>`;
     }).join('');
     const historyHtml = history.map(c => {
       const mine = c.challenger_id === user.id ? Number(c.challenger_score || 0) : Number(c.opponent_score || 0);
@@ -3497,7 +3516,8 @@ async function loadChallenges() {
       const result = c.status === 'declined' ? 'Declined' : c.status === 'cancelled' ? 'Cancelled' : c.status !== 'completed' ? 'Waiting for opponent' : c.winner_id ? (c.winner_id === user.id ? 'Victory' : 'Defeat') : (c.challenger_finished && c.opponent_finished ? (mine === theirs ? 'Draw' : mine > theirs ? 'Victory' : 'Defeat') : 'Match ended');
       return `<div class="challenge-row"><span><b>🏁 ${c.mode === 'open' ? 'OPEN CHALLENGE' : c.mode === 'team' ? 'TEAM MATCH' : '1v1 DUEL'} · ${esc(result)}</b><small>${mine}–${theirs} points · ${esc(c.status || 'completed')}</small></span>${c.status === 'completed' || ['declined','cancelled'].includes(c.status) ? `<button type="button" class="secondary" onclick="window.deleteChallengeHistory('${c.id}')">Delete</button>` : ''}</div>`;
     }).join('');
-    el.innerHTML = `<h3 style="margin:14px 0 8px">Active Matches</h3>${activeHtml || '<p class="muted">No active matches. Completed matches are stored in Battle History.</p>'}<h3 style="margin:20px 0 8px">Battle History</h3>${historyHtml || '<p class="muted">No completed matches yet.</p>'}`;
+    const outgoingPending = active.filter(c => c.challenger_id === user.id && c.status === 'pending');
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 8px"><h3 style="margin:0">Active Matches</h3>${outgoingPending.length ? '<button type="button" class="chat-delete-btn" onclick="window.cancelAllOutgoingChallenges()">Cancel All Pending Challenges</button>' : ''}</div>${activeHtml || '<p class="muted">No active matches. Completed matches are stored in Battle History.</p>'}<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:20px 0 8px"><h3 style="margin:0">Battle History</h3>${history.length ? '<button type="button" class="chat-delete-btn" onclick="window.deleteAllChallengeHistory()">Delete All</button>' : ''}</div>${historyHtml || '<p class="muted">No completed matches yet.</p>'}`;
   };
   if (isDemoSession || !supabase) {
     renderRows(demoChallenges);
@@ -3511,6 +3531,35 @@ async function loadChallenges() {
   renderRows(data || []);
 }
 
+
+window.cancelChallenge = async id => {
+  if (!confirm('Cancel this challenge? The other player will see that it was cancelled.')) return;
+  if (isDemoSession || !supabase) {
+    const match = demoChallenges.find(c => c.id === id);
+    if (!match || match.challenger_id !== user.id || match.status !== 'pending') return toast('Only your own pending challenges can be cancelled.');
+    match.status = 'cancelled';
+  } else {
+    const { error } = await supabase.from('challenges').update({ status: 'cancelled' })
+      .eq('id', id).eq('challenger_id', user.id).eq('status', 'pending');
+    if (error) return toast(`Could not cancel challenge: ${error.message}`);
+  }
+  toast('Challenge cancelled.');
+  await loadChallenges();
+};
+
+window.cancelAllOutgoingChallenges = async () => {
+  if (!confirm('Cancel all of your outgoing pending challenges? Accepted or active matches will not be affected.')) return;
+  if (isDemoSession || !supabase) {
+    demoChallenges.forEach(c => { if (c.challenger_id === user.id && c.status === 'pending') c.status = 'cancelled'; });
+  } else {
+    const { error } = await supabase.from('challenges').update({ status: 'cancelled' })
+      .eq('challenger_id', user.id).eq('status', 'pending');
+    if (error) return toast(`Could not cancel pending challenges: ${error.message}`);
+  }
+  toast('All your pending challenges have been cancelled.');
+  await loadChallenges();
+};
+
 window.deleteChallengeHistory = async id => {
   if (!confirm('Remove this match from your Battle History? This only hides it from your account.')) return;
   if (isDemoSession || !supabase) demoChallenges = demoChallenges.filter(c => c.id !== id);
@@ -3523,6 +3572,30 @@ window.deleteChallengeHistory = async id => {
   toast('Match removed from your Battle History.');
   loadChallenges();
   loadChallengeLeaderboard();
+};
+
+window.deleteAllChallengeHistory = async () => {
+  const key = `sejane-hidden-battles-${user?.id || 'guest'}`;
+  if (!confirm('Delete all matches from your Battle History? Active matches will not be affected.')) return;
+  if (isDemoSession || !supabase) {
+    demoChallenges = demoChallenges.filter(c => !(['completed', 'declined', 'cancelled'].includes(c.status) ||
+      (c.challenger_id === user.id ? !!c.challenger_finished : !!c.opponent_finished)));
+  } else {
+    const { data, error } = await supabase.from('challenges')
+      .select('id,challenger_id,opponent_id,status,challenger_finished,opponent_finished')
+      .or(`challenger_id.eq.${user.id},opponent_id.eq.${user.id},mode.eq.team`)
+      .order('created_at', { ascending: false }).limit(1000);
+    if (error) return toast(`Could not clear history: ${error.message}`);
+    const historyIds = (data || []).filter(c =>
+      ['completed','declined','cancelled'].includes(c.status) ||
+      (c.challenger_id === user.id ? !!c.challenger_finished : !!c.opponent_finished)
+    ).map(c => c.id);
+    const hidden = JSON.parse(localStorage.getItem(key) || '[]');
+    localStorage.setItem(key, JSON.stringify([...new Set([...hidden, ...historyIds])]));
+  }
+  toast('All challenge history has been cleared.');
+  await loadChallenges();
+  await loadChallengeLeaderboard();
 };
 
 window.resumeDemoChallenge = id => {
@@ -3766,6 +3839,136 @@ async function finishGameArenaMatch() {
   </div>`;
   challengeSession = null;
 }
+
+/* ============================================================
+   ABOUT & ORGANIZATION DIRECTORY
+   Supabase tables: organization_about and organization_members
+   ============================================================ */
+async function loadOrganizationData() {
+  if (isDemoSession || !supabase) return demoOrganization;
+  const [aboutRes, membersRes] = await Promise.all([
+    supabase.from('organization_about').select('background').eq('id', 1).maybeSingle(),
+    supabase.from('organization_members').select('id,role,name,background,sort_order').order('sort_order').order('created_at')
+  ]);
+  if (aboutRes.error) throw aboutRes.error;
+  if (membersRes.error) throw membersRes.error;
+  return { background: aboutRes.data?.background || '', members: membersRes.data || [] };
+}
+
+function renderAboutPage() {
+  const ceo = isCeoAccount(user?.email, profile?.role);
+  content.innerHTML = `<div class="card" style="max-width:980px;margin:0 auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div><h2>About Sejane REE Review and Study Hub</h2><p class="muted">Our background, organization and leadership team.</p></div>
+      <button type="button" class="secondary" onclick="window.navigateToView('menu')">Back to Menu</button>
+    </div>
+    <section style="margin-top:18px"><h3>Organization Background</h3><div id="aboutBackground" class="muted" style="white-space:pre-wrap">Loading organization background…</div></section>
+    <section style="margin-top:22px"><h3>Organization Chart & Members</h3><div id="organizationMembers" class="content-grid"><p class="muted">Loading members…</p></div></section>
+    ${ceo ? `<hr style="margin:24px 0;border-color:var(--border)"><h3>CEO Management</h3>
+      <p class="muted">Only the CEO account can edit the organization background and add, update or remove organization members.</p>
+      <label for="organizationBackgroundInput">Organization Background</label>
+      <textarea id="organizationBackgroundInput" rows="5" placeholder="Write the organization's history, mission, vision and background…"></textarea>
+      <button type="button" class="primary" style="margin-top:8px" onclick="window.saveOrganizationBackground()">Save Background</button>
+      <hr style="margin:22px 0;border-color:var(--border)">
+      <h3 id="organizationMemberFormTitle">Add Organization Member</h3>
+      <input id="organizationMemberId" type="hidden">
+      <label for="organizationMemberRole">Role / Position</label><input id="organizationMemberRole" placeholder="e.g. Vice President">
+      <label for="organizationMemberName">Full Name</label><input id="organizationMemberName" placeholder="Member name">
+      <label for="organizationMemberBackground">Member Background</label><textarea id="organizationMemberBackground" rows="4" placeholder="Biography, experience, qualifications and other background details…"></textarea>
+      <button type="button" class="primary" style="margin-top:8px" onclick="window.saveOrganizationMember()">Save Member</button>
+      <button type="button" class="secondary" style="margin-top:8px" onclick="window.resetOrganizationMemberForm()">Clear Form</button>
+    ` : ''}
+  </div>`;
+  window.refreshAboutPage();
+}
+
+window.refreshAboutPage = async () => {
+  const bg = $('aboutBackground');
+  const list = $('organizationMembers');
+  if (!bg || !list) return;
+  try {
+    const data = await loadOrganizationData();
+    bg.textContent = data.background || 'The organization background has not been added yet.';
+    if ($('organizationBackgroundInput')) $('organizationBackgroundInput').value = data.background || '';
+    list.innerHTML = data.members.length ? data.members.map(m => `<article class="card span-4">
+      <div style="font-size:12px;color:var(--cyan);font-weight:800">${esc(m.role || 'Organization Member')}</div>
+      <h3 style="margin:6px 0">${esc(m.name || 'Unnamed Member')}</h3>
+      <p class="muted" style="white-space:pre-wrap">${esc(m.background || 'No background added yet.')}</p>
+      ${isCeoAccount(user?.email, profile?.role) ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="secondary" onclick="window.editOrganizationMember('${m.id}')">Edit</button><button type="button" class="chat-delete-btn" onclick="window.deleteOrganizationMember('${m.id}')">Delete</button></div>` : ''}
+    </article>`).join('') : '<p class="muted">Organization members have not been added yet.</p>';
+  } catch (err) {
+    bg.textContent = 'Could not load organization information.';
+    list.innerHTML = `<p class="muted">${esc(err.message)}. Make sure the organization SQL setup has been applied in Supabase.</p>`;
+  }
+};
+
+window.saveOrganizationBackground = async () => {
+  if (!isCeoAccount(user?.email, profile?.role)) return toast('CEO access is required.');
+  const background = $('organizationBackgroundInput')?.value.trim() || '';
+  if (isDemoSession || !supabase) demoOrganization.background = background;
+  else {
+    const { error } = await supabase.from('organization_about').upsert({ id: 1, background, updated_at: new Date().toISOString() }, { onConflict: 'id' });
+    if (error) return toast(`Could not save background: ${error.message}`);
+  }
+  toast('Organization background saved.');
+  window.refreshAboutPage();
+};
+
+window.resetOrganizationMemberForm = () => {
+  ['organizationMemberId','organizationMemberRole','organizationMemberName','organizationMemberBackground'].forEach(id => { if ($(id)) $(id).value = ''; });
+  if ($('organizationMemberFormTitle')) $('organizationMemberFormTitle').textContent = 'Add Organization Member';
+};
+
+window.editOrganizationMember = async id => {
+  if (!isCeoAccount(user?.email, profile?.role)) return toast('CEO access is required.');
+  try {
+    const data = await loadOrganizationData();
+    const m = data.members.find(x => String(x.id) === String(id));
+    if (!m) return toast('Organization member not found.');
+    $('organizationMemberId').value = m.id;
+    $('organizationMemberRole').value = m.role || '';
+    $('organizationMemberName').value = m.name || '';
+    $('organizationMemberBackground').value = m.background || '';
+    $('organizationMemberFormTitle').textContent = 'Edit Organization Member';
+    $('organizationMemberFormTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } catch (err) { toast(err.message); }
+};
+
+window.saveOrganizationMember = async () => {
+  if (!isCeoAccount(user?.email, profile?.role)) return toast('CEO access is required.');
+  const id = $('organizationMemberId')?.value || '';
+  const member = {
+    role: $('organizationMemberRole')?.value.trim() || '',
+    name: $('organizationMemberName')?.value.trim() || '',
+    background: $('organizationMemberBackground')?.value.trim() || ''
+  };
+  if (!member.role || !member.name) return toast('Enter both the member role and name.');
+  if (isDemoSession || !supabase) {
+    if (id) demoOrganization.members = demoOrganization.members.map(m => String(m.id) === id ? { ...m, ...member } : m);
+    else demoOrganization.members.push({ id: `org-${Date.now()}`, ...member, sort_order: demoOrganization.members.length });
+  } else {
+    const payload = { ...member, sort_order: Date.now() };
+    const result = id
+      ? await supabase.from('organization_members').update(payload).eq('id', id)
+      : await supabase.from('organization_members').insert(payload);
+    if (result.error) return toast(`Could not save member: ${result.error.message}`);
+  }
+  window.resetOrganizationMemberForm();
+  toast('Organization member saved.');
+  window.refreshAboutPage();
+};
+
+window.deleteOrganizationMember = async id => {
+  if (!isCeoAccount(user?.email, profile?.role)) return toast('CEO access is required.');
+  if (!confirm('Delete this organization member?')) return;
+  if (isDemoSession || !supabase) demoOrganization.members = demoOrganization.members.filter(m => String(m.id) !== String(id));
+  else {
+    const { error } = await supabase.from('organization_members').delete().eq('id', id);
+    if (error) return toast(`Could not delete member: ${error.message}`);
+  }
+  toast('Organization member deleted.');
+  window.refreshAboutPage();
+};
 
 /* ============================================================
    CEO MEMBER ACTIVITY — auth.users trigger-backed signup/login log
@@ -4562,20 +4765,55 @@ function renderJournal() {
 window.deleteJournalNote = id => { const rows=JSON.parse(localStorage.getItem(journalStorageKey())||'[]').filter(n=>n.id!==id); localStorage.setItem(journalStorageKey(),JSON.stringify(rows)); renderJournal(); };
 async function renderAnnouncements() {
   const ceo = isCeoAccount(user?.email, profile?.role);
-  content.innerHTML = `<div class="card"><h2>Official Announcements</h2><p class="muted">A read-only mailbox for updates from the review center.</p>${ceo && supabase && !isDemoSession ? `<form id="announcementForm" style="margin-top:14px"><label>Announcement title<input id="announcementTitle" maxlength="140" required></label><label>Message<textarea id="announcementBody" rows="4" maxlength="6000" required></textarea></label><button class="primary" type="submit">Publish Announcement</button></form>` : ''}<div id="announcementList" style="margin-top:18px">Loading announcements…</div></div>`;
+  content.innerHTML = `<div class="card"><h2>Official Announcements</h2><p class="muted">Official updates from the review center. React to an announcement and see who reacted.</p>${ceo && supabase && !isDemoSession ? `<form id="announcementForm" style="margin-top:14px"><label>Announcement title<input id="announcementTitle" maxlength="140" required></label><label>Message<textarea id="announcementBody" rows="4" maxlength="6000" required></textarea></label><button class="primary" type="submit">Publish Announcement</button></form>` : ''}<div id="announcementList" style="margin-top:18px">Loading announcements…</div></div>`;
   const list=$('announcementList');
   const draw = async () => {
     if (!supabase || isDemoSession) { list.innerHTML='<p class="muted">Announcements will appear here when the site is connected to Supabase.</p>'; return; }
     const {data,error}=await supabase.from('announcements').select('id,title,body,created_at').order('created_at',{ascending:false}).limit(50);
-    list.innerHTML=error?`<p class="muted">${esc(error.message)} — run the announcements migration to enable this mailbox.</p>`:(data||[]).map(a=>`<article class="card" style="margin:10px 0"><h3>${esc(a.title)}</h3><small class="muted">${new Date(a.created_at).toLocaleString()}</small><p style="white-space:pre-wrap;margin-top:10px">${esc(a.body)}</p></article>`).join('')||'<p class="muted">No announcements have been published yet.</p>';
+    if (error) { list.innerHTML=`<p class="muted">${esc(error.message)} — run the announcements migration to enable this mailbox.</p>`; return; }
+    const rows = data || [], ids = rows.map(a => a.id);
+    let reactions = [];
+    if (ids.length) {
+      const rr = await supabase.from('announcement_reactions').select('announcement_id,user_id,emoji').in('announcement_id', ids);
+      if (rr.error) { list.innerHTML=`<p class="muted">${esc(rr.error.message)} — run the announcement reactions SQL setup.</p>`; return; }
+      reactions = rr.data || [];
+    }
+    const uids = [...new Set(reactions.map(r => r.user_id).filter(Boolean))];
+    let names = new Map();
+    if (uids.length) {
+      const {data: people} = await supabase.from('profiles').select('id,display_name').in('id', uids);
+      names = new Map((people || []).map(p => [p.id, p.display_name || 'Member']));
+    }
+    list.innerHTML = rows.map(a => {
+      const mine = reactions.filter(r => r.announcement_id === a.id);
+      const bar = ['👍','❤️','😂','🔥','👏'].map(emoji => {
+        const group = mine.filter(r => r.emoji === emoji), selected = group.some(r => r.user_id === user.id);
+        const who = group.map(r => names.get(r.user_id) || 'Member');
+        return `<button type="button" class="message-reaction ${selected ? 'selected' : ''}" data-ann-id="${esc(a.id)}" data-emoji="${emoji}" title="${esc(who.join(', ') || 'Be the first to react')}">${emoji} <span>${group.length || ''}</span>${who.length ? `<small class="reaction-names" style="display:block;font-size:10px;opacity:.78;white-space:normal">${esc(who.join(', '))}</small>` : ''}</button>`;
+      }).join('');
+      return `<article class="card" style="margin:10px 0"><h3>${esc(a.title)}</h3><small class="muted">${new Date(a.created_at).toLocaleString()}</small><p style="white-space:pre-wrap;margin-top:10px">${esc(a.body)}</p><div class="message-reactions" style="margin-top:12px">${bar}</div></article>`;
+    }).join('') || '<p class="muted">No announcements have been published yet.</p>';
+  };
+  list.onclick = async e => {
+    const btn = e.target.closest('[data-ann-id]');
+    if (btn) await window.toggleAnnouncementReaction(btn.dataset.annId, btn.dataset.emoji);
   };
   if (ceo && $('announcementForm')) $('announcementForm').onsubmit=async e=>{e.preventDefault();const {error}=await supabase.from('announcements').insert({author_id:user.id,title:$('announcementTitle').value.trim(),body:$('announcementBody').value.trim()});if(error)return toast(error.message);$('announcementForm').reset();toast('Announcement published.');draw();};
   draw();
 }
 
-/* ============================================================
-   SETTINGS
-   ============================================================ */
+window.toggleAnnouncementReaction = async (announcementId, emoji) => {
+  if (!supabase || isDemoSession) return toast('Connect the app to Supabase to react to announcements.');
+  const { data: existing, error: lookupError } = await supabase.from('announcement_reactions').select('announcement_id')
+    .eq('announcement_id', announcementId).eq('user_id', user.id).eq('emoji', emoji).maybeSingle();
+  if (lookupError) return toast(lookupError.message);
+  const result = existing
+    ? await supabase.from('announcement_reactions').delete().eq('announcement_id', announcementId).eq('user_id', user.id).eq('emoji', emoji)
+    : await supabase.from('announcement_reactions').insert({ announcement_id: announcementId, user_id: user.id, emoji });
+  if (result.error) return toast(result.error.message);
+  renderAnnouncements();
+};
+
 const FULL_THEMES = {
   ocean: {
     label: 'Midnight Ocean',
