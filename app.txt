@@ -164,6 +164,12 @@ let banks = [];
 let friends = [];
 let allPeople = [];
 let selectedFriend = null;
+let selectedGroupId = null;
+let chatGroups = [];
+let callSignalChannel = null;
+let activeCall = null;
+let pendingCallOffer = null;
+let pendingCallIce = [];
 let activeBank = null;
 let quizQuestions = [];
 let quizIndex = 0;
@@ -829,6 +835,7 @@ async function startApp(u) {
   await loadProfile();
   setupPhoneNotifications();
   setupPresence();
+  setupCallSignaling();
   await loadBanks();
   restorePracticeSession();
   await loadFriends();
@@ -2146,16 +2153,23 @@ async function executeUnsendForEveryone(scope, msgId) {
 }
 
 window.openChat = id => {
+  selectedGroupId = null;
   selectedFriend = id;
   markThreadRead(id);
   navigateToView('chat');
 };
+window.openGroupChat = id => { selectedFriend = null; selectedGroupId = id; navigateToView('chat'); };
 
 async function renderChat() {
   if (chatTimer) clearInterval(chatTimer);
+  chatGroups = [];
+  if (!isDemoSession && supabase && user) {
+    const { data: memberships } = await supabase.from('chat_group_members').select('group_id, chat_groups(id,name,created_by)').eq('user_id', user.id);
+    chatGroups = (memberships || []).map(x => x.chat_groups).filter(Boolean);
+  }
   const friendIds = friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id);
   const unreadIds = unreadSenders.map(u => u.sender_id);
-  const combinedIds = [...new Set([...unreadIds, ...friendIds])];
+  const combinedIds = [...new Set([...unreadIds, ...friendIds, ...(selectedFriend ? [selectedFriend] : [])])];
 
   let people = [];
   if (isDemoSession || !supabase) {
@@ -2167,7 +2181,7 @@ async function renderChat() {
     people = data || [];
   }
 
-  if (!selectedFriend && people.length) {
+  if (!selectedFriend && !selectedGroupId && people.length) {
     selectedFriend = people[0].id;
   }
   if (selectedFriend) {
@@ -2181,9 +2195,11 @@ async function renderChat() {
     <aside class="messenger-sidebar">
       <div class="messenger-sidebar-head">
         <h2 style="font-size:18px">Chats</h2>
-        <p class="muted" style="margin-top:2px">Messenger-style direct messages</p>
+        <p class="muted" style="margin-top:2px">Private messages & group conversations</p>
+        <button type="button" class="primary" style="margin-top:10px;width:100%" onclick="window.createChatGroup()">＋ Create Group Chat</button>
       </div>
       <div class="messenger-thread-list">
+        <div class="chat-list-section-label">DIRECT MESSAGES</div>
         ${people.map(p => {
           const isUnread = unreadSenders.some(u => u.sender_id === p.id);
           const isSelected = p.id === selectedFriend;
@@ -2200,12 +2216,14 @@ async function renderChat() {
             ${isUnread ? `<span class="messenger-unread-dot" title="Unread message"></span>` : ''}
           </button>`;
         }).join('') || '<div class="muted" style="padding:12px">Add friends first to start chatting.</div>'}
+        ${chatGroups.length ? '<div class="chat-list-section-label">GROUP CHATS</div>' : ''}
+        ${chatGroups.map(g => `<button type="button" class="messenger-thread-item ${selectedGroupId === g.id ? 'active' : ''}" onclick="window.openGroupChat('${esc(g.id)}')"><div class="messenger-group-avatar">👥</div><div class="messenger-thread-meta"><div class="messenger-thread-name">${esc(g.name)}</div><div class="messenger-thread-preview">Group conversation</div></div></button>`).join('')}
       </div>
     </aside>
 
     <section class="messenger-main">
       <div class="messenger-header">
-        ${activePerson ? `
+        ${selectedGroupId ? `<div class="messenger-header-user"><div class="messenger-group-avatar">👥</div><div><div style="font-weight:800;font-size:15px;color:#fff">${esc(chatGroups.find(g => g.id === selectedGroupId)?.name || 'Group Chat')}</div><div style="font-size:11.5px;color:#94a3b8">Group conversation</div></div></div>` : activePerson ? `
           <div class="messenger-header-user">
             <div class="messenger-avatar-wrap">
               ${avatarHTML(activePerson, 42)}
@@ -2219,6 +2237,8 @@ async function renderChat() {
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="secondary" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-hv);background:var(--bg-panel);color:var(--cyan)" onclick="window.startVoiceVideoCall('audio')">📞 Call</button>
+            <button type="button" class="secondary" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-hv);background:var(--bg-panel);color:var(--cyan)" onclick="window.startVoiceVideoCall('video')">🎥 Video</button>
             <button type="button" class="secondary" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-hv);background:var(--bg-panel);color:var(--cyan)" onclick="window.viewRevieweeProfile('${esc(activePerson.id)}', 'chat')">👤 View Profile</button>
             <button type="button" class="secondary" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-hv);background:var(--bg-panel);color:var(--cyan)" onclick="window.openChatTheme()">🎨 Color</button>
           </div>
@@ -2234,8 +2254,8 @@ async function renderChat() {
           🖼️ Photo
           <input id="chatAttachment" type="file" accept="image/*,.pdf,.doc,.docx">
         </label>
-        <input id="messageInput" type="text" placeholder="Aa — Type a message or attach an image…" autocomplete="off" ${!selectedFriend ? 'disabled' : ''}>
-        <button type="submit" class="primary" ${!selectedFriend ? 'disabled' : ''}>Send ➤</button>
+        <input id="messageInput" type="text" placeholder="Aa — Type a message or attach an image…" autocomplete="off" ${(!selectedFriend && !selectedGroupId) ? 'disabled' : ''}>
+        <button type="submit" class="primary" ${(!selectedFriend && !selectedGroupId) ? 'disabled' : ''}>Send ➤</button>
       </form>
     </section>
   </div>`;
@@ -2259,7 +2279,7 @@ async function renderChat() {
     };
   };
 
-  if (selectedFriend) {
+  if (selectedFriend || selectedGroupId) {
     await loadMessages(true);
     if (!isDemoSession && supabase) {
       chatTimer = setInterval(() => loadMessages(false), 3500);
@@ -2270,7 +2290,15 @@ async function renderChat() {
     e.preventDefault();
     const msg = $('messageInput').value.trim();
     const file = $('chatAttachment').files?.[0] || null;
-    if (!selectedFriend || (!msg && !file)) return;
+    if ((!selectedFriend && !selectedGroupId) || (!msg && !file)) return;
+
+    if (selectedGroupId) {
+      if (isDemoSession || !supabase) return toast('Group chats need the live Supabase database setup.');
+      const { error: groupSendError } = await supabase.from('chat_group_messages').insert({ group_id: selectedGroupId, sender_id: user.id, body: msg || (file ? `📎 ${file.name}` : '') });
+      if (groupSendError) return toast(`Could not send group message: ${groupSendError.message}`);
+      $('messageInput').value = ''; $('chatAttachment').value = ''; $('chatImgPreviewBar').classList.add('hidden');
+      await loadMessages(true); return;
+    }
 
     if (isDemoSession || !supabase) {
       demoMessages.push({
@@ -2324,6 +2352,33 @@ async function renderChat() {
   };
 }
 
+window.createChatGroup = async () => {
+  if (isDemoSession || !supabase) return toast('Sign in with a live account to create a group chat.');
+  let friendRows = [];
+  const friendIds = [...new Set(friends.map(f => f.sender_id === user.id ? f.receiver_id : f.sender_id))];
+  if (friendIds.length) {
+    const { data } = await supabase.from('reviewee_directory').select('id,display_name,nickname,avatar_url').in('id', friendIds);
+    friendRows = data || [];
+  }
+  if (!friendRows.length) return toast('Add friends first before creating a group.');
+  const modal = document.createElement('div'); modal.className = 'unsend-modal-backdrop'; modal.id = 'createGroupModal';
+  modal.innerHTML = `<div class="unsend-modal-card group-create-card"><h3>Create a Group Chat</h3><p class="muted">Choose a name and select friends to invite.</p><input id="newGroupName" maxlength="60" placeholder="Group name" class="group-name-input"><div class="group-friend-picker">${friendRows.map(p => `<label><input type="checkbox" value="${esc(p.id)}"><span>${esc(p.display_name || p.nickname || 'Reviewee')}</span></label>`).join('')}</div><div class="group-modal-actions"><button class="secondary" id="cancelCreateGroup">Cancel</button><button class="primary" id="confirmCreateGroup">Create Group</button></div></div>`;
+  document.body.appendChild(modal);
+  $('cancelCreateGroup').onclick = () => modal.remove();
+  $('confirmCreateGroup').onclick = async () => {
+    const name = $('newGroupName').value.trim();
+    const selected = [...modal.querySelectorAll('input[type="checkbox"]:checked')].map(x => x.value);
+    if (!name) return toast('Enter a group name.');
+    if (!selected.length) return toast('Select at least one friend.');
+    const { data: group, error } = await supabase.from('chat_groups').insert({ name, created_by: user.id }).select('id,name,created_by').single();
+    if (error) return toast(`Could not create group: ${error.message}`);
+    const members = [user.id, ...selected].map(user_id => ({ group_id: group.id, user_id }));
+    const { error: memberError } = await supabase.from('chat_group_members').insert(members);
+    if (memberError) { toast(`Group created, but adding members failed: ${memberError.message}`); return; }
+    modal.remove(); selectedFriend = null; selectedGroupId = group.id; toast('Group chat created!'); await renderChat();
+  };
+};
+
 window.openChatTheme = () => {
   const key = `sejane-chat-theme-${user?.id}-${selectedFriend}`;
   let cfg = {};
@@ -2336,7 +2391,7 @@ window.openChatTheme = () => {
 };
 
 async function loadMessages(forceScroll = false) {
-  if (!selectedFriend || !$('messages')) return;
+  if ((!selectedFriend && !selectedGroupId) || !$('messages')) return;
   const box = $('messages');
   const prevScrollTop = box.scrollTop;
   const prevScrollHeight = box.scrollHeight;
@@ -2346,7 +2401,12 @@ async function loadMessages(forceScroll = false) {
   let reactions = [];
   let profilesMap = new Map();
 
-  if (isDemoSession || !supabase) {
+  if (selectedGroupId) {
+    const { data, error } = await supabase.from('chat_group_messages').select('*, profiles(display_name,avatar_url,role)').eq('group_id', selectedGroupId).order('created_at', { ascending: true }).limit(150);
+    if (error) { box.innerHTML = `<div class="muted">${esc(error.message)}<br>Run the group chat SQL setup file first.</div>`; return; }
+    thread = data || [];
+    thread.forEach(m => profilesMap.set(m.sender_id, m.profiles || { display_name: 'Member' }));
+  } else if (isDemoSession || !supabase) {
     thread = demoMessages.filter(m =>
       (m.sender_id === user.id && m.receiver_id === selectedFriend) ||
       (m.sender_id === selectedFriend && m.receiver_id === user.id)
@@ -2807,6 +2867,89 @@ async function deleteWallPost(postId) {
 }
 
 /* ============================================================
+   1:1 VOICE & VIDEO CALLS (WebRTC + Supabase Broadcast signaling)
+   ============================================================ */
+const callIceServers = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+function callSignalTarget(peerId, payload) {
+  if (!supabase || !peerId) return;
+  const channel = supabase.channel(`sejane-call-${peerId}`);
+  channel.subscribe(status => { if (status === 'SUBSCRIBED') channel.send({ type: 'broadcast', event: 'signal', payload: { ...payload, from: user.id, fromName: profile?.display_name || 'Reviewee' } }).finally(() => supabase.removeChannel(channel)); });
+}
+function setupCallSignaling() {
+  if (!supabase || !user || isDemoSession) return;
+  if (callSignalChannel) supabase.removeChannel(callSignalChannel);
+  callSignalChannel = supabase.channel(`sejane-call-${user.id}`)
+    .on('broadcast', { event: 'signal' }, ({ payload }) => handleCallSignal(payload || {}))
+    .subscribe();
+}
+function ensureCallWindow() {
+  let modal = $('sejaneCallWindow'); if (modal) return modal;
+  modal = document.createElement('div'); modal.id = 'sejaneCallWindow'; modal.className = 'call-overlay';
+  modal.innerHTML = `<div class="call-window"><div class="call-window-head"><strong id="callWindowTitle">SEJANE Call</strong><span id="callWindowStatus">Connecting…</span></div><div class="call-video-stage"><video id="callRemoteVideo" autoplay playsinline></video><video id="callLocalVideo" autoplay muted playsinline></video><div id="callAudioAvatar">📞</div></div><div class="call-controls"><button id="callMuteBtn" type="button">🎙️ Mute</button><button id="callCameraBtn" type="button">📷 Camera off</button><button id="callEndBtn" type="button" class="call-end-btn">☎ End</button></div></div>`;
+  document.body.appendChild(modal);
+  $('callEndBtn').onclick = () => endActiveCall(true);
+  $('callMuteBtn').onclick = () => { const t = activeCall?.stream?.getAudioTracks?.()[0]; if (t) { t.enabled = !t.enabled; $('callMuteBtn').textContent = t.enabled ? '🎙️ Mute' : '🔇 Unmute'; } };
+  $('callCameraBtn').onclick = () => { const t = activeCall?.stream?.getVideoTracks?.()[0]; if (t) { t.enabled = !t.enabled; $('callCameraBtn').textContent = t.enabled ? '📷 Camera off' : '📷 Camera on'; } };
+  return modal;
+}
+async function makePeerConnection(peerId, media) {
+  const pc = new RTCPeerConnection({ iceServers: callIceServers });
+  const remoteStream = new MediaStream();
+  pc.ontrack = e => { e.streams[0]?.getTracks().forEach(t => remoteStream.addTrack(t)); $('callRemoteVideo').srcObject = remoteStream; $('callAudioAvatar').style.display = media === 'audio' ? 'grid' : 'none'; };
+  pc.onicecandidate = e => { if (e.candidate) callSignalTarget(peerId, { type: 'ice', candidate: e.candidate }); };
+  pc.onconnectionstatechange = () => { if (activeCall && ['failed','disconnected','closed'].includes(pc.connectionState)) $('callWindowStatus').textContent = `Call ${pc.connectionState}`; else if (pc.connectionState === 'connected') $('callWindowStatus').textContent = 'Connected'; };
+  return { pc, remoteStream };
+}
+window.startVoiceVideoCall = async media => {
+  if (!selectedFriend || selectedGroupId) return toast('Open a one-to-one friend conversation to call.');
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast('This browser does not support voice/video calling.');
+  if (activeCall) return toast('You are already in a call.');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: media === 'video' });
+    const { pc, remoteStream } = await makePeerConnection(selectedFriend, media);
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    activeCall = { peerId: selectedFriend, media, stream, remoteStream, pc, callId: crypto.randomUUID(), direction: 'outgoing' };
+    ensureCallWindow(); $('callWindowTitle').textContent = media === 'video' ? 'Video call' : 'Voice call'; $('callWindowStatus').textContent = 'Calling…'; $('callLocalVideo').srcObject = stream; $('callLocalVideo').style.display = media === 'video' ? 'block' : 'none'; $('callRemoteVideo').style.display = media === 'video' ? 'block' : 'none'; $('callAudioAvatar').style.display = media === 'audio' ? 'grid' : 'none';
+    const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
+    callSignalTarget(selectedFriend, { type: 'offer', callId: activeCall.callId, media, sdp: offer });
+  } catch (err) { await endActiveCall(false); toast(`Could not start call: ${err.message}`); }
+};
+async function handleCallSignal(signal) {
+  if (!signal || signal.from === user?.id) return;
+  if (signal.type === 'offer') {
+    if (activeCall) { callSignalTarget(signal.from, { type: 'busy', callId: signal.callId }); return; }
+    pendingCallOffer = signal; pendingCallIce = [];
+    const modal = document.createElement('div'); modal.id = 'incomingCallModal'; modal.className = 'call-overlay'; modal.innerHTML = `<div class="call-window incoming-call-card"><div style="font-size:42px">${signal.media === 'video' ? '🎥' : '📞'}</div><h2>${esc(signal.fromName || 'Friend')}</h2><p>Incoming ${signal.media === 'video' ? 'video' : 'voice'} call</p><div class="call-controls"><button id="acceptIncomingCall" class="primary">Accept</button><button id="rejectIncomingCall" class="call-end-btn">Decline</button></div></div>`; document.body.appendChild(modal);
+    $('acceptIncomingCall').onclick = () => acceptIncomingCall(); $('rejectIncomingCall').onclick = () => { callSignalTarget(signal.from, { type: 'reject', callId: signal.callId }); modal.remove(); pendingCallOffer = null; }; return;
+  }
+  if (!activeCall || signal.callId !== activeCall.callId) { if (signal.type === 'ice' && signal.candidate && pendingCallOffer?.callId === signal.callId) pendingCallIce.push(signal.candidate); return; }
+  if (signal.type === 'answer') { await activeCall.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp)); for (const c of (activeCall.pendingIce || [])) { try { await activeCall.pc.addIceCandidate(new RTCIceCandidate(c)); } catch (_) {} } activeCall.pendingIce = []; $('callWindowStatus').textContent = 'Connecting…'; }
+  if (signal.type === 'ice' && signal.candidate) { if (!activeCall.pc.remoteDescription) (activeCall.pendingIce ||= []).push(signal.candidate); else { try { await activeCall.pc.addIceCandidate(new RTCIceCandidate(signal.candidate)); } catch (_) {} } }
+  if (signal.type === 'hangup' || signal.type === 'reject') { await endActiveCall(false); toast(signal.type === 'reject' ? 'Call declined.' : 'Call ended.'); }
+  if (signal.type === 'busy') { await endActiveCall(false); toast('Friend is currently in another call.'); }
+}
+async function acceptIncomingCall() {
+  const offer = pendingCallOffer; if (!offer) return;
+  $('incomingCallModal')?.remove();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: offer.media === 'video' });
+    const { pc, remoteStream } = await makePeerConnection(offer.from, offer.media);
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    activeCall = { peerId: offer.from, media: offer.media, stream, remoteStream, pc, callId: offer.callId, direction: 'incoming' };
+    ensureCallWindow(); $('callWindowTitle').textContent = offer.media === 'video' ? 'Video call' : 'Voice call'; $('callWindowStatus').textContent = 'Connecting…'; $('callLocalVideo').srcObject = stream; $('callLocalVideo').style.display = offer.media === 'video' ? 'block' : 'none'; $('callRemoteVideo').style.display = offer.media === 'video' ? 'block' : 'none'; $('callAudioAvatar').style.display = offer.media === 'audio' ? 'grid' : 'none';
+    await pc.setRemoteDescription(new RTCSessionDescription(offer.sdp)); for (const c of pendingCallIce) { try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (_) {} } pendingCallIce = []; const answer = await pc.createAnswer(); await pc.setLocalDescription(answer); callSignalTarget(offer.from, { type: 'answer', callId: offer.callId, sdp: answer }); pendingCallOffer = null;
+  } catch (err) { toast(`Could not answer call: ${err.message}`); await endActiveCall(false); }
+}
+async function endActiveCall(notifyPeer = true) {
+  if (activeCall) {
+    if (notifyPeer) callSignalTarget(activeCall.peerId, { type: 'hangup', callId: activeCall.callId });
+    try { activeCall.pc?.close(); } catch (_) {}
+    activeCall.stream?.getTracks?.().forEach(t => t.stop()); activeCall.remoteStream?.getTracks?.().forEach(t => t.stop());
+  }
+  activeCall = null; pendingCallIce = []; $('sejaneCallWindow')?.remove();
+}
+
+/* ============================================================
    COMMUNITY LIVE CHAT & GAME CHALLENGE ARENA
    ============================================================ */
 function renderCommunity() {
@@ -2906,7 +3049,7 @@ async function loadCommunityChat(forceScroll = false) {
       return `<div class="chat-message ${mine ? 'mine' : ''}">
         <div class="chat-avatar">${avatarHTML(m.profiles, 32)}</div>
         <div style="min-width:0;max-width:82%">
-          <div class="chat-name">${esc(m.profiles?.display_name || 'Member')}${ceoBadge(m.profiles?.role === 'ceo')}</div>
+          <div class="chat-name"><button type="button" class="community-dm-link" onclick="window.openChat('${esc(m.sender_id)}')">${esc(m.profiles?.display_name || 'Member')} · Message privately</button>${ceoBadge(m.profiles?.role === 'ceo')}</div>
           <div class="msg-unsent-pill">🚫 ${mine ? 'You unsent a message' : `${esc(m.profiles?.display_name || 'Member')} unsent a message`}</div>
           <div class="msg-action-bar" style="justify-content:${mine ? 'flex-end' : 'flex-start'}">
             <button type="button" class="unsend-choice-btn" data-comm-unsend="${esc(m.id)}" data-is-mine="false">Remove for you</button>
@@ -2936,7 +3079,7 @@ async function loadCommunityChat(forceScroll = false) {
     return `<div class="chat-message ${mine ? 'mine' : ''}">
       <div class="chat-avatar">${avatarHTML(m.profiles, 32)}</div>
       <div style="min-width:0;max-width:82%">
-        <div class="chat-name">${esc(m.profiles?.display_name || 'Member')}${ceoBadge(m.profiles?.role === 'ceo')} · <span data-last-active-uid="${esc(m.sender_id)}" style="color:${isUserOnline(m.sender_id) ? '#22c55e' : '#94a3b8'}">${formatLastActiveText(m.sender_id)}</span></div>
+        <div class="chat-name"><button type="button" class="community-dm-link" onclick="window.openChat('${esc(m.sender_id)}')">${esc(m.profiles?.display_name || 'Member')} · Message privately</button>${ceoBadge(m.profiles?.role === 'ceo')} · <span data-last-active-uid="${esc(m.sender_id)}" style="color:${isUserOnline(m.sender_id) ? '#22c55e' : '#94a3b8'}">${formatLastActiveText(m.sender_id)}</span></div>
         <div class="chat-bubble">
           ${esc(m.body || '')}
           ${attachment ? `<div class="chat-attachment">${attachment}</div>` : ''}

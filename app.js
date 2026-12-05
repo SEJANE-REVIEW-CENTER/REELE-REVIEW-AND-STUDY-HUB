@@ -40,8 +40,6 @@ let onlineUserIds = new Set();
 let lastSeenMap = new Map();
 let presenceChannel = null;
 let lastActiveTicker = null;
-let presenceRefreshTimer = null;
-let heartbeatTimer = null;
 
 function lastSeenStorageKey() {
   return 'sejane-last-seen-timestamps-v1';
@@ -352,61 +350,6 @@ function esc(s = '') {
   }[c]));
 }
 
-
-/* Reusable image crop dialog for profile photos, covers, stories and posts. */
-async function cropImageFile(file, aspectRatio = 1) {
-  if (!file || !file.type?.startsWith('image/')) return file;
-  const objectUrl = URL.createObjectURL(file);
-  return new Promise(resolve => {
-    const overlay = document.createElement('div');
-    overlay.className = 'image-crop-backdrop';
-    const vw = Math.min(340, Math.max(240, window.innerWidth - 64));
-    const vh = Math.round(vw / aspectRatio);
-    overlay.innerHTML = `<div class="image-crop-dialog" role="dialog" aria-modal="true">
-      <h3>Adjust your photo</h3><p class="muted">Drag the image to choose which part appears. Use zoom to adjust the framing.</p>
-      <div class="image-crop-viewport" style="width:${vw}px;height:${vh}px"><img class="image-crop-source" alt="Crop preview" draggable="false"></div>
-      <label class="image-crop-zoom">Zoom <input type="range" min="1" max="3" step="0.01" value="1"></label>
-      <div class="image-crop-actions"><button type="button" class="secondary" data-crop-cancel>Cancel</button><button type="button" class="primary" data-crop-save>Use this photo</button></div>
-    </div>`;
-    document.body.appendChild(overlay);
-    const img = overlay.querySelector('.image-crop-source');
-    const viewport = overlay.querySelector('.image-crop-viewport');
-    const zoom = overlay.querySelector('input[type="range"]');
-    let base = 1, scale = 1, left = 0, top = 0, dragging = false, sx = 0, sy = 0, sl = 0, st = 0, settled = false;
-    const finish = result => {
-      if (settled) return;
-      settled = true; overlay.remove(); URL.revokeObjectURL(objectUrl); resolve(result);
-    };
-    const clamp = () => {
-      const w = img.naturalWidth * base * scale, h = img.naturalHeight * base * scale;
-      left = Math.min(0, Math.max(vw - w, left)); top = Math.min(0, Math.max(vh - h, top));
-      img.style.width = `${w}px`; img.style.height = `${h}px`; img.style.left = `${left}px`; img.style.top = `${top}px`;
-    };
-    img.onload = () => { base = Math.max(vw / img.naturalWidth, vh / img.naturalHeight); left = (vw - img.naturalWidth * base) / 2; top = (vh - img.naturalHeight * base) / 2; clamp(); };
-    img.src = objectUrl;
-    zoom.oninput = () => {
-      const old = scale; scale = Number(zoom.value);
-      left = vw / 2 - (vw / 2 - left) * (scale / old);
-      top = vh / 2 - (vh / 2 - top) * (scale / old); clamp();
-    };
-    viewport.onpointerdown = e => { dragging = true; sx = e.clientX; sy = e.clientY; sl = left; st = top; viewport.setPointerCapture?.(e.pointerId); };
-    viewport.onpointermove = e => { if (!dragging) return; left = sl + e.clientX - sx; top = st + e.clientY - sy; clamp(); };
-    viewport.onpointerup = viewport.onpointercancel = () => { dragging = false; };
-    overlay.querySelector('[data-crop-cancel]').onclick = () => finish(null);
-    overlay.querySelector('[data-crop-save]').onclick = () => {
-      const factor = base * scale, cropX = Math.max(0, -left / factor), cropY = Math.max(0, -top / factor);
-      const cropW = Math.min(img.naturalWidth - cropX, vw / factor), cropH = Math.min(img.naturalHeight - cropY, vh / factor);
-      const canvas = document.createElement('canvas'); canvas.width = vw * 2; canvas.height = vh * 2;
-      canvas.getContext('2d').drawImage(img, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
-      canvas.toBlob(blob => {
-        if (!blob) return finish(null);
-        const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        finish(new File([blob], `cropped-${Date.now()}.${type === 'image/png' ? 'png' : 'jpg'}`, { type }));
-      }, file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.92);
-    };
-  });
-}
-
 function isCeoAccount(email, role) {
   return role === 'ceo' || (email && email.toLowerCase() === CEO_EMAIL.toLowerCase());
 }
@@ -461,56 +404,50 @@ function setupPresence() {
     try { supabase.removeChannel(presenceChannel); } catch (_e) {}
     presenceChannel = null;
   }
-  if (presenceRefreshTimer) clearInterval(presenceRefreshTimer);
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
   onlineUserIds = new Set(user ? [user.id] : []);
   if (user) recordUserLastSeen(user.id);
   startLastActiveTicker();
+
   if (isDemoSession || !supabase || !user) return;
 
   heartbeatLastSeen();
-  heartbeatTimer = setInterval(heartbeatLastSeen, 30000);
-  presenceRefreshTimer = setInterval(refreshPresenceDirectory, 30000);
-  presenceChannel = supabase.channel('sejane-online-presence', { config: { presence: { key: user.id } } });
+  presenceChannel = supabase.channel('sejane-online-presence', {
+    config: { presence: { key: user.id } }
+  });
+
   presenceChannel
     .on('presence', { event: 'sync' }, () => {
       const state = presenceChannel.presenceState();
       const next = new Set([user.id]);
-      Object.keys(state).forEach(k => next.add(k));
+      Object.entries(state).forEach(([k, metas]) => {
+        next.add(k);
+        const latestMeta = Array.isArray(metas) && metas.length ? metas[metas.length - 1] : null;
+        recordUserLastSeen(k, latestMeta?.online_at || new Date().toISOString());
+      });
+      onlineUserIds.forEach(prevId => {
+        if (!next.has(prevId)) recordUserLastSeen(prevId, new Date().toISOString());
+      });
       onlineUserIds = next;
       if (currentView === 'chat') updateChatPresenceIndicators();
-      if (currentView === 'friends') renderAllRevieweesPresence();
-    })
-    .on('presence', { event: 'join' }, ({ key }) => {
-      if (key) onlineUserIds.add(key);
-      if (currentView === 'chat') updateChatPresenceIndicators();
-      if (currentView === 'friends') renderAllRevieweesPresence();
+      if (currentView === 'friends' && typeof renderAllRevieweesPresence === 'function') {
+        renderAllRevieweesPresence();
+      }
     })
     .on('presence', { event: 'leave' }, ({ key }) => {
-      if (key && key !== user.id) onlineUserIds.delete(key);
-      // Never assign another member this browser's timestamp on leave.
-      if (currentView === 'chat') updateChatPresenceIndicators();
-      if (currentView === 'friends') renderAllRevieweesPresence();
+      if (key && key !== user.id) {
+        recordUserLastSeen(key, new Date().toISOString());
+      }
     })
     .subscribe(async status => {
-      if (status === 'SUBSCRIBED') await presenceChannel.track({ user_id: user.id, online_at: new Date().toISOString() });
+      if (status === 'SUBSCRIBED') {
+        await presenceChannel.track({
+          user_id: user.id,
+          online_at: new Date().toISOString()
+        });
+      }
     });
 }
 
-async function refreshPresenceDirectory() {
-  if (!supabase || isDemoSession || !user) return;
-  try {
-    const { data, error } = await fetchDirectoryWithLastSeen(cols =>
-      supabase.from('reviewee_directory').select(cols).neq('id', user.id).limit(200)
-    );
-    if (error || !data) return;
-    allPeople = data;
-    if (currentView === 'friends') renderAllRevieweesPresence(data);
-    document.querySelectorAll('[data-last-active-uid]').forEach(el => {
-      el.textContent = formatLastActiveText(el.dataset.lastActiveUid);
-    });
-  } catch (_) {}
-}
 function updateChatPresenceIndicators() {
   document.querySelectorAll('[data-presence-uid]').forEach(el => {
     const uid = el.dataset.presenceUid;
@@ -980,12 +917,7 @@ async function loadBanks() {
 async function fetchDirectoryWithLastSeen(builderFn) {
   const res = await builderFn('id,display_name,nickname,avatar_url,cover_url,bio,school,role,last_seen_at');
   if (!res.error && res.data) {
-    // Server timestamps are authoritative and are different for every member.
-    res.data.forEach(p => {
-      if (p.last_seen_at && Number.isFinite(new Date(p.last_seen_at).getTime())) lastSeenMap.set(p.id, p.last_seen_at);
-      else lastSeenMap.delete(p.id);
-    });
-    try { localStorage.setItem(lastSeenStorageKey(), JSON.stringify(Object.fromEntries(lastSeenMap.entries()))); } catch (_) {}
+    res.data.forEach(p => { if (p.last_seen_at) recordUserLastSeen(p.id, p.last_seen_at); });
     return res;
   }
   return await builderFn('id,display_name,nickname,avatar_url,cover_url,bio,school,role');
@@ -2535,36 +2467,19 @@ async function renderCommunityWall() {
       <form id="wallPostForm">
         <label for="wallPostText">What's on your mind?</label>
         <textarea id="wallPostText" rows="3" maxlength="3000" placeholder="Write a status update…" required></textarea>
-        <label class="muted" for="wallPostMedia">Attach photo or video (photos can be cropped)</label><input id="wallPostMedia" type="file" accept="image/*,video/mp4,video/webm,video/quicktime"><div id="wallMediaPreview" class="wall-upload-preview"></div><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="primary" type="submit">✍️ Publish Post</button></div>
+        <label class="muted" for="wallPostMedia">Attach photo or video</label><input id="wallPostMedia" type="file" accept="image/*,video/mp4,video/webm,video/quicktime"><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="primary" type="submit">✍️ Publish Post</button></div>
       </form>
     </section>
     <section id="wallFeed" style="max-width:900px;margin:0 auto">Loading community posts…</section>
   </div>`;
   $('wallPostForm').onsubmit = createWallPost;
-  $('wallPostMedia').onchange = async e => {
-    const input = e.target, file = input.files?.[0];
-    input._croppedFile = null;
-    const preview = $('wallMediaPreview');
-    if (!file) { preview.innerHTML = ''; return; }
-    let chosen = file;
-    if (file.type.startsWith('image/')) {
-      chosen = await cropImageFile(file, 4 / 3);
-      if (!chosen) { input.value = ''; preview.innerHTML = ''; return; }
-      input._croppedFile = chosen;
-    }
-    const url = URL.createObjectURL(chosen);
-    preview.innerHTML = chosen.type.startsWith('video/')
-      ? `<video controls playsinline preload="metadata" src="${url}"></video>`
-      : `<img src="${url}" alt="Cropped post preview">`;
-  };
   await Promise.all([loadCommunityWall(), loadWallStories()]);
 }
 
 async function createWallPost(e) {
   e.preventDefault();
   const body = $('wallPostText')?.value.trim();
-  const wallInput = $('wallPostMedia');
-  const mediaFile = wallInput?._croppedFile || wallInput?.files?.[0];
+  const mediaFile = $('wallPostMedia')?.files?.[0];
   if (!body && !mediaFile) return;
   let media_url = '', media_type = '';
   if (mediaFile) {
@@ -2582,15 +2497,11 @@ async function createWallPost(e) {
   if (isDemoSession || !supabase) {
     demoWallPosts.unshift({ id: `demo-wall-${Date.now()}`, author_id: user.id, body, media_url, media_type, created_at: new Date().toISOString(), profiles: profile });
     $('wallPostText').value = '';
-    if ($('wallPostMedia')) { $('wallPostMedia').value = ''; $('wallPostMedia')._croppedFile = null; }
-    if ($('wallMediaPreview')) $('wallMediaPreview').innerHTML = '';
     return loadCommunityWall();
   }
   const { error } = await supabase.from('wall_posts').insert({ author_id: user.id, body, media_url, media_type });
   if (error) return toast(`Post could not be published: ${error.message}`);
   $('wallPostText').value = '';
-  if ($('wallPostMedia')) { $('wallPostMedia').value = ''; $('wallPostMedia')._croppedFile = null; }
-  if ($('wallMediaPreview')) $('wallMediaPreview').innerHTML = '';
   toast('Your post is now on the Community Wall.');
   await loadCommunityWall();
 }
@@ -2610,7 +2521,7 @@ async function loadCommunityWall() {
     const ids = posts.map(p => p.id);
     if (ids.length) {
       const [c, r] = await Promise.all([
-        supabase.from('wall_comments').select('id,post_id,author_id,body,created_at,profiles:profiles!wall_comments_author_id_fkey(id,display_name,avatar_url,role)').in('post_id', ids).order('created_at'),
+        supabase.from('wall_comments').select('id,post_id,author_id,body,created_at,profiles:profiles!wall_comments_author_id_fkey(display_name,avatar_url,role)').in('post_id', ids).order('created_at'),
         supabase.from('wall_reactions').select('post_id,user_id,emoji').in('post_id', ids)
       ]);
       if (!c.error) comments = c.data || [];
@@ -2632,9 +2543,9 @@ async function loadCommunityWall() {
       return `<button type="button" class="message-reaction ${selected ? 'selected' : ''}" data-wall-react="${esc(post.id)}" data-emoji="${emoji}">${emoji} <span>${group.length || ''}</span></button>`;
     }).join('');
     return `<article class="card" style="margin:0 0 14px">
-      <div style="display:flex;align-items:center;gap:10px"><button type="button" class="wall-author-link" data-wall-profile="${esc(post.author_id)}">${avatarHTML(post.profiles || (mine ? profile : null),38)}<span><b>${esc(post.profiles?.display_name || profile?.display_name || 'Reviewee')}</b>${ceoBadge(post.profiles?.role === 'ceo')}</span></button><div style="min-width:0;flex:1"><small class="muted" style="display:block">${new Date(post.created_at).toLocaleString()}</small></div>${mine ? `<button type="button" class="secondary" data-wall-delete="${esc(post.id)}" style="padding:6px 10px">Delete</button>` : ''}</div>
+      <div style="display:flex;align-items:center;gap:10px">${avatarHTML(post.profiles || (mine ? profile : null),38)}<div style="min-width:0;flex:1"><b>${esc(post.profiles?.display_name || profile?.display_name || 'Reviewee')}</b>${ceoBadge(post.profiles?.role === 'ceo')}<small class="muted" style="display:block">${new Date(post.created_at).toLocaleString()}</small></div>${mine ? `<button type="button" class="secondary" data-wall-delete="${esc(post.id)}" style="padding:6px 10px">Delete</button>` : ''}</div>
       <p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0">${esc(post.body || '')}</p>
-      ${post.media_url ? (post.media_type === 'video' ? `<video class="wall-media" controls playsinline preload="auto" src="${esc(post.media_url)}"></video>` : `<img class="wall-media" loading="lazy" src="${esc(post.media_url)}" alt="Post attachment">`) : ''}
+      ${post.media_url ? (post.media_type === 'video' ? `<video class="wall-media" controls playsinline preload="metadata" src="${esc(post.media_url)}"></video>` : `<img class="wall-media" loading="lazy" src="${esc(post.media_url)}" alt="Post attachment">`) : ''}
       <div class="message-reactions" style="margin-bottom:8px">${reactionButtons}</div>
       <div class="wall-share-row"><button type="button" class="secondary" data-wall-share="${esc(post.id)}" style="padding:7px 12px">↗ Share post</button></div>
       <div style="border-top:1px solid var(--border-hv);padding-top:10px">
@@ -2653,7 +2564,7 @@ async function loadCommunityWall() {
             <div>${avatarHTML(c.profiles,28)}</div>
             <div style="background:var(--bg-panel);border-radius:12px;padding:8px 11px;min-width:0;flex:1;border:1px solid rgba(148,163,184,0.14)">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                <div><button type="button" class="wall-comment-author" data-wall-profile="${esc(c.author_id)}"><b>${esc(c.profiles?.display_name || 'Reviewee')}</b>${ceoBadge(c.profiles?.role === 'ceo')}</button></div>
+                <div><b>${esc(c.profiles?.display_name || 'Reviewee')}</b>${ceoBadge(c.profiles?.role === 'ceo')}</div>
                 ${canDeleteComment ? `<button type="button" class="wall-comment-del-btn" data-wall-comment-delete="${esc(c.id)}" data-wall-post-id="${esc(post.id)}" title="${isCommentMine ? 'Delete your comment' : 'Delete comment on your post'}">🗑 Delete</button>` : ''}
               </div>
               <div style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px">${esc(c.body)}</div>
@@ -2671,12 +2582,6 @@ async function loadCommunityWall() {
   }).join('') || '<div class="card muted">No posts yet. Be the first to share an update!</div>';
 
   feed.onclick = async e => {
-    const profileLink = e.target.closest('[data-wall-profile]');
-    if (profileLink) {
-      const profileId = profileLink.dataset.wallProfile;
-      if (profileId) await window.viewRevieweeProfile(profileId, 'wall');
-      return;
-    }
     const share = e.target.closest('[data-wall-share]');
     if (share) {
       const post = posts.find(p => String(p.id) === String(share.dataset.wallShare));
@@ -4282,66 +4187,25 @@ function personFriendRow(p) {
 }
 
 window.viewRevieweeProfile = async (id, returnView = 'friends') => {
-  if (!id || id === user?.id) {
-    if (id === user?.id) return navigateToView('profile');
-    return;
-  }
   let p = null;
   if (isDemoSession || !supabase) p = SEED_PEOPLE.find(x => x.id === id) || null;
   else {
-    let result = await supabase.from('profiles')
-      .select('id,display_name,nickname,avatar_url,cover_url,bio,school,role,last_seen_at')
-      .eq('id', id).maybeSingle();
-    if (result.error || !result.data) {
-      result = await fetchDirectoryWithLastSeen(cols => supabase.from('reviewee_directory').select(cols).eq('id', id).maybeSingle());
-    } else if (result.data.last_seen_at) {
-      lastSeenMap.set(id, result.data.last_seen_at);
-    }
-    if (result.error) return toast(`Profile unavailable: ${result.error.message}. Check profile table permissions.`);
-    p = result.data;
+    const { data, error } = await fetchDirectoryWithLastSeen(cols => supabase.from('reviewee_directory').select(cols).eq('id', id).maybeSingle());
+    if (error) return toast(`Profile unavailable: ${error.message}. Run the supplied profile SQL patch.`);
+    p = data;
   }
   if (!p) return toast('Profile not found.');
-  const isFriend = friends.some(f => f.status === 'accepted' &&
-    ((f.sender_id === user.id && f.receiver_id === id) || (f.receiver_id === user.id && f.sender_id === id)));
-  if (p.last_seen_at) lastSeenMap.set(p.id, p.last_seen_at);
-
-  let posts = [], stories = [];
-  if (isDemoSession || !supabase) {
-    posts = (demoWallPosts || []).filter(post => post.author_id === id);
-    stories = (window._demoStories || []).filter(story => story.author_id === id || story.profiles?.id === id);
-  } else {
-    const [postResult, storyResult] = await Promise.all([
-      supabase.from('wall_posts').select('id,author_id,body,media_url,media_type,created_at')
-        .eq('author_id', id).order('created_at', { ascending: false }).limit(50),
-      supabase.from('wall_stories').select('id,author_id,media_url,media_type,caption,expires_at,created_at')
-        .eq('author_id', id).gt('expires_at', new Date().toISOString())
-        .order('created_at', { ascending: false }).limit(20)
-    ]);
-    if (!postResult.error) posts = postResult.data || [];
-    if (!storyResult.error) stories = storyResult.data || [];
-  }
+  const isFriend = friends.some(f => (f.sender_id === user.id && f.receiver_id === id) || (f.receiver_id === user.id && f.sender_id === id)) && friends.some(f => f.status === 'accepted');
+  if (p.last_seen_at) recordUserLastSeen(p.id, p.last_seen_at);
   const online = isUserOnline(id);
-  const mediaMarkup = item => item.media_url
-    ? (item.media_type === 'video'
-      ? `<video class="wall-media" controls playsinline preload="auto" src="${esc(item.media_url)}"></video>`
-      : `<img class="wall-media" loading="lazy" src="${esc(item.media_url)}" alt="Post attachment">`)
-    : '';
-  content.innerHTML = `<div class="profile-wall-page">
-    <section class="card profile-wall-header">
-      <button type="button" class="secondary" id="profileWallBack">${returnView === 'chat' ? '← Back to Conversation' : returnView === 'wall' ? '← Back to Community Wall' : '← Back to Reviewees & Friends'}</button>
-      <div class="profile-wall-cover" style="background:${p.cover_url ? `linear-gradient(90deg,rgba(3,21,27,.25),rgba(3,21,27,.1)),url('${esc(p.cover_url)}') center/cover` : 'linear-gradient(120deg,#063a48,#087b91)'}"></div>
-      <div class="profile-wall-person">${avatarHTML(p,88)}<div><h2>${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</h2><div style="color:${online ? '#22c55e' : 'var(--muted)'};font-size:13px" data-last-active-uid="${esc(p.id)}">${formatLastActiveText(p.id)}</div>${p.nickname ? `<div class="muted">@${esc(p.nickname)}</div>` : ''}</div></div>
-      <div class="profile-wall-about"><h3>About</h3><p class="muted" style="white-space:pre-wrap">${esc(p.bio || 'No bio added yet.')}</p>${p.school ? `<p class="muted">School: ${esc(p.school)}</p>` : ''}</div>
-      <div class="profile-wall-actions">${isFriend ? `<button type="button" class="primary" id="profileWallMessage">💬 Message friend</button>` : `<button type="button" class="primary" id="profileWallAdd">＋ Add friend</button>`}</div>
-    </section>
-    ${stories.length ? `<section class="card"><h3>Stories</h3><div class="story-strip">${stories.map(st => `<div class="story-chip">${st.media_type === 'video' ? '▶ Video' : '📷 Photo'}<small>${esc(st.caption || 'Story')}</small>${st.media_type === 'video' ? `<video controls playsinline preload="metadata" src="${esc(st.media_url)}"></video>` : `<img src="${esc(st.media_url)}" alt="Story">`}</div>`).join('')}</div></section>` : ''}
-    <section class="profile-wall-feed"><h3 style="margin:8px 0 12px">Posts by ${esc(p.display_name || 'this reviewee')}</h3>
-      ${posts.length ? posts.map(post => `<article class="card profile-wall-post"><small class="muted">${new Date(post.created_at).toLocaleString()}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0">${esc(post.body || '')}</p>${mediaMarkup(post)}</article>`).join('') : '<div class="card muted">No posts shared yet.</div>'}
-    </section>
+  const backLabel = returnView === 'chat' ? '← Back to Conversation' : '← Back to Reviewees & Friends';
+  content.innerHTML = `<div class="card" style="max-width:760px;margin:0 auto">
+    <button type="button" class="secondary" onclick="window.navigateToView('${esc(returnView)}')">${backLabel}</button>
+    <div style="height:170px;border-radius:14px;margin:16px 0;background:${p.cover_url ? `linear-gradient(90deg,rgba(3,21,27,.35),rgba(3,21,27,.1)),url('${esc(p.cover_url)}') center/cover` : 'linear-gradient(120deg,#063a48,#087b91)'}"></div>
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">${avatarHTML(p,88)}<div><h2>${esc(p.display_name || 'Reviewee')}${ceoBadge(p.role === 'ceo')}</h2><div style="color:${online ? '#22c55e' : 'var(--muted)'};font-size:13px" data-last-active-uid="${esc(p.id)}">${formatLastActiveText(p.id)}</div>${p.nickname ? `<div class="muted">@${esc(p.nickname)}</div>` : ''}</div></div>
+    <div style="margin-top:18px"><h3>About</h3><p class="muted" style="white-space:pre-wrap">${esc(p.bio || 'No bio added yet.')}</p>${p.school ? `<p class="muted">School: ${esc(p.school)}</p>` : ''}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px">${isFriend ? `<button type="button" class="primary" onclick="window.openChat('${id}')">💬 Message friend</button>` : `<button type="button" class="primary" onclick="window.sendReq('${id}')">＋ Add friend</button><span class="muted" style="align-self:center">You can message this reviewee after becoming friends.</span>`}</div>
   </div>`;
-  $('profileWallBack').onclick = () => navigateToView(returnView);
-  if ($('profileWallMessage')) $('profileWallMessage').onclick = () => window.openChat(id);
-  if ($('profileWallAdd')) $('profileWallAdd').onclick = () => window.sendReq(id);
 };
 
 window.searchPeople = async () => {
@@ -4464,23 +4328,19 @@ function renderProfile() {
   let pendingAvatarFile = null;
   let pendingCoverFile = null;
 
-  $('profilePhoto').onchange = async e => {
+  $('profilePhoto').onchange = e => {
     const f = e.target.files?.[0];
-    pendingAvatarFile = null;
     if (!f) return;
-    pendingAvatarFile = await cropImageFile(f, 1);
-    if (!pendingAvatarFile) { e.target.value = ''; return; }
+    pendingAvatarFile = f;
     const img = content.querySelector('.user-avatar');
-    if (img && img.tagName === 'IMG') img.src = URL.createObjectURL(pendingAvatarFile);
-    toast('Profile photo cropped. Save your profile to apply it.');
+    if (img && img.tagName === 'IMG') img.src = URL.createObjectURL(f);
+    toast(`Photo selected: ${f.name}`);
   };
-  $('profileCover').onchange = async e => {
+  $('profileCover').onchange = e => {
     const f = e.target.files?.[0];
-    pendingCoverFile = null;
     if (!f) return;
-    pendingCoverFile = await cropImageFile(f, 3.2);
-    if (!pendingCoverFile) { e.target.value = ''; return; }
-    toast('Cover photo cropped. Save your profile to apply it.');
+    pendingCoverFile = f;
+    toast(`Cover selected: ${f.name}`);
   };
 
   $('profileForm').onsubmit = async e => {
@@ -4491,8 +4351,8 @@ function renderProfile() {
     const birthday = $('profileBirthday').value || null;
     const location = $('profileLocation').value.trim();
     const school = $('profileSchool').value.trim();
-    const file = pendingAvatarFile || $('profilePhoto').files?.[0];
-    const coverFile = pendingCoverFile || $('profileCover').files?.[0];
+    const file = $('profilePhoto').files?.[0] || pendingAvatarFile;
+    const coverFile = $('profileCover').files?.[0] || pendingCoverFile;
     const bio = $('profileBio').value.trim();
 
     if (isDemoSession || !supabase) {
@@ -4819,7 +4679,7 @@ async function renderResources() {
         <option value="ESAS">ESAS</option>
         <option value="General">General</option>
       </select>
-      <input id="resFile" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.ppt,.pptx,.rtf,.odt,.ods,.odp,.zip,.rar,.7z,.json,.xml,.md,image/*,audio/*,video/*" required>
+      <input id="resFile" type="file" accept=".pdf,.doc,.docx,image/*,.mp4,.webm,.mov" required>
       <button type="submit" class="primary">⬆ Upload Resource</button>
     </form>
 
@@ -4904,7 +4764,7 @@ async function loadResourcesList(ceo) {
   }
 
   if (!items.length) {
-    listEl.innerHTML = '<div class="empty">No resources uploaded yet. Add a PDF, Word, Excel, PowerPoint, text file, image, audio or video.</div>';
+    listEl.innerHTML = '<div class="empty">No PDF formula sheets uploaded yet. Upload your first PDF above!</div>';
     return;
   }
 
@@ -6014,81 +5874,12 @@ function renderQuizAndChessTab(host, peopleList) {
 
 /* STORIES, MUSIC/VIDEO HUB AND SCIENTIFIC CALCULATOR */
 async function loadWallStories() {
-  const host = $('wallStories');
-  if (!host) return;
-  let rows = [];
-  if (isDemoSession || !supabase) rows = window._demoStories || [];
-  else {
-    const { data, error } = await supabase.from('wall_stories')
-      .select('id,author_id,media_url,media_type,caption,expires_at,profiles:profiles!wall_stories_author_id_fkey(display_name,avatar_url)')
-      .gt('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: false }).limit(60);
-    if (error) {
-      host.innerHTML = `<b>Stories</b><p class="muted">${esc(error.message)} · Apply SQL patch.</p>`;
-      return;
-    }
-    rows = data || [];
-  }
-  host.innerHTML = `<div class="story-head"><div><h3>Stories</h3><p class="muted">Stories expire after 24 hours. Crop photos before sharing.</p></div>
-    <form id="storyForm"><input id="storyFile" type="file" accept="image/*,video/mp4,video/webm,video/quicktime" required><input id="storyCaption" maxlength="180" placeholder="Caption (optional)"><button class="primary">＋ Add story</button></form></div>
-    <div id="storyUploadPreview" class="wall-upload-preview"></div>
-    <div class="story-strip">${rows.map(st => `<button class="story-chip" type="button" data-story-open="${esc(st.id)}"><span class="story-ring">${st.media_type === 'video' ? '▶' : '＋'}</span><b>${esc(st.profiles?.display_name || 'Reviewee')}</b><small>${esc(st.caption || 'View story')}</small></button>`).join('')}</div>
-    <div id="storyViewer"></div>`;
-  $('storyFile').onchange = async e => {
-    const input = e.target, file = input.files?.[0];
-    input._croppedFile = null;
-    const preview = $('storyUploadPreview');
-    if (!file) { preview.innerHTML = ''; return; }
-    let chosen = file;
-    if (file.type.startsWith('image/')) {
-      chosen = await cropImageFile(file, 9 / 16);
-      if (!chosen) { input.value = ''; preview.innerHTML = ''; return; }
-      input._croppedFile = chosen;
-    }
-    const url = URL.createObjectURL(chosen);
-    preview.innerHTML = chosen.type.startsWith('video/')
-      ? `<video controls playsinline preload="metadata" src="${url}"></video>`
-      : `<img src="${url}" alt="Cropped story preview">`;
-  };
-  $('storyForm').onsubmit = async e => {
-    e.preventDefault();
-    const input = $('storyFile');
-    const f = input?._croppedFile || input?.files?.[0];
-    if (!f) return;
-    if (f.size > 25 * 1024 * 1024) return toast('Story max size is 25 MB.');
-    const kind = f.type.startsWith('video/') ? 'video' : 'image';
-    if (isDemoSession || !supabase) {
-      window._demoStories ||= [];
-      window._demoStories.unshift({
-        id: `s${Date.now()}`, author_id: user.id, media_url: URL.createObjectURL(f),
-        media_type: kind, caption: $('storyCaption').value,
-        expires_at: new Date(Date.now() + 86400000).toISOString(), profiles: profile
-      });
-    } else {
-      const path = `stories/${user.id}/${Date.now()}-${f.name.replace(/[^a-z0-9._-]/gi, '_')}`;
-      const { error: uploadError } = await supabase.storage.from('community-media').upload(path, f, { contentType: f.type });
-      if (uploadError) return toast(uploadError.message);
-      const url = supabase.storage.from('community-media').getPublicUrl(path).data.publicUrl;
-      const { error } = await supabase.from('wall_stories').insert({
-        author_id: user.id, media_url: url, media_type: kind, caption: $('storyCaption').value.trim(),
-        expires_at: new Date(Date.now() + 86400000).toISOString()
-      });
-      if (error) return toast(error.message);
-    }
-    await loadWallStories();
-    toast('Story posted.');
-  };
-  host.querySelectorAll('[data-story-open]').forEach(button => {
-    button.onclick = () => {
-      const story = rows.find(item => String(item.id) === button.dataset.storyOpen);
-      if (!story) return;
-      const viewer = $('storyViewer');
-      viewer.innerHTML = `<div class="story-viewer">${story.media_type === 'video'
-        ? `<video controls autoplay playsinline preload="auto" src="${esc(story.media_url)}"></video>`
-        : `<img src="${esc(story.media_url)}" alt="Story">`}<p>${esc(story.caption || '')}</p><button id="closeStory" class="secondary">Close</button></div>`;
-      $('closeStory').onclick = () => { viewer.innerHTML = ''; };
-    };
-  });
+ const host=$('wallStories'); if(!host)return; let rows=[];
+ if(isDemoSession||!supabase) rows=window._demoStories||[];
+ else {const {data,error}=await supabase.from('wall_stories').select('id,author_id,media_url,media_type,caption,expires_at,profiles:profiles!wall_stories_author_id_fkey(display_name,avatar_url)').gt('expires_at',new Date().toISOString()).order('created_at',{ascending:false}).limit(60);if(error){host.innerHTML=`<b>Stories</b><p class="muted">${esc(error.message)} · Apply SQL patch.</p>`;return;}rows=data||[];}
+ host.innerHTML=`<div class="story-head"><div><h3>Stories</h3><p class="muted">Stories expire after 24 hours.</p></div><form id="storyForm"><input id="storyFile" type="file" accept="image/*,video/mp4,video/webm" required><input id="storyCaption" maxlength="180" placeholder="Caption (optional)"><button class="primary">＋ Add story</button></form></div><div class="story-strip">${rows.map(s=>`<button class="story-chip" type="button" data-story-open="${esc(s.id)}"><span class="story-ring">${s.media_type==='video'?'▶':'●'}</span><b>${esc(s.profiles?.display_name||'Member')}</b><small>${esc(s.caption||'View story')}</small></button>`).join('')||'<span class="muted">No active stories yet.</span>'}</div><div id="storyViewer"></div>`;
+ $('storyForm').onsubmit=async e=>{e.preventDefault();const f=$('storyFile')?.files?.[0];if(!f)return;if(f.size>25*1024*1024)return toast('Story max size is 25 MB.');const kind=f.type.startsWith('video/')?'video':'image';if(isDemoSession||!supabase){window._demoStories||=[];window._demoStories.unshift({id:`s${Date.now()}`,media_url:URL.createObjectURL(f),media_type:kind,caption:$('storyCaption').value,expires_at:new Date(Date.now()+86400000).toISOString(),profiles:profile});}else{const path=`stories/${user.id}/${Date.now()}-${f.name.replace(/[^a-z0-9._-]/gi,'_')}`;const {error:u}=await supabase.storage.from('community-media').upload(path,f,{contentType:f.type});if(u)return toast(u.message);const url=supabase.storage.from('community-media').getPublicUrl(path).data.publicUrl;const {error}=await supabase.from('wall_stories').insert({author_id:user.id,media_url:url,media_type:kind,caption:$('storyCaption').value.trim(),expires_at:new Date(Date.now()+86400000).toISOString()});if(error)return toast(error.message);}await loadWallStories();toast('Story posted.');};
+ host.querySelectorAll('[data-story-open]').forEach(b=>b.onclick=()=>{const s=rows.find(x=>String(x.id)===b.dataset.storyOpen);if(!s)return;const v=$('storyViewer');v.innerHTML=`<div class="story-viewer">${s.media_type==='video'?`<video controls autoplay playsinline src="${esc(s.media_url)}"></video>`:`<img src="${esc(s.media_url)}" alt="Story">`}<p>${esc(s.caption||'')}</p><button id="closeStory" class="secondary">Close</button></div>`;$('closeStory').onclick=()=>v.innerHTML='';});
 }
 async function renderMediaHub(){
  content.innerHTML=`<div class="card"><h2>🎵 Music & Video Hub</h2><p class="muted">Upload and play audio or video study materials.</p><form id="hubUpload" class="resource-form"><input id="hubTitle" placeholder="Title" required><select id="hubKind"><option value="video">Video</option><option value="audio">Music / Audio</option></select><input id="hubFile" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime" required><button class="primary">Upload media</button></form><div id="hubList" class="content-grid" style="margin-top:18px">Loading…</div></div>`;
