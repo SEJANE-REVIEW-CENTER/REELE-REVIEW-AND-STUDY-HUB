@@ -2741,7 +2741,7 @@ async function loadCommunityWall() {
     if (share) {
       const post = posts.find(p => String(p.id) === String(share.dataset.wallShare));
       if (!post) return;
-      const shareText = `${post.profiles?.display_name || 'Reviewee'} shared a post on SEJANE REELE AND CELE REVIEW AND STUDY HUB\n\n${post.body || ''}${post.media_url ? `\n${post.media_url}` : ''}`;
+      const shareText = `${post.profiles?.display_name || 'Reviewee'} shared a post on SEJANE REELE REVIEW AND STUDY HUB\n\n${post.body || ''}${post.media_url ? `\n${post.media_url}` : ''}`;
       if (navigator.share) {
         try { await navigator.share({ title: 'Community Wall post', text: shareText, url: window.location.href }); }
         catch (err) { if (err.name !== 'AbortError') toast('Could not open the share sheet.'); }
