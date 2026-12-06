@@ -172,12 +172,14 @@ const callOutboundChannels = new Map();
 let activeCall = null;
 let pendingCallOffer = null;
 let pendingCallIce = [];
+const pendingCallIceById = new Map();
 let activeBank = null;
 let quizQuestions = [];
 let quizIndex = 0;
 let quizAnswers = {};
 let quizChecked = {};
 let isPracticing = false;
+let isMistakesReview = false;
 let chatTimer = null;
 let unreadPollTimer = null;
 let membershipCheckTimer = null;
@@ -186,6 +188,8 @@ let challengeBoardTimer = null;
 let challengeSession = null;
 let selectedTeamMembers = [];
 let unreadSenders = [];
+let hasUnreadAnnouncements = false;
+let hasUnreadCommunity = false;
 
 const SEED_BANKS = [
   {
@@ -657,13 +661,13 @@ function renderMenuHub() {
     { view: 'banks', ico: '▤', title: 'Question Banks', desc: 'Browse subject banks for the selected engineering portal' },
     { view: 'friends', ico: '♧', title: 'Reviewees & Friends', desc: 'Find reviewees, accept requests & connect' },
     { view: 'chat', ico: '💬', title: 'Messages (Messenger)', desc: unreadLabel, badge: unreadCount },
-    { view: 'community', ico: '💬', title: 'Community Chat', desc: 'Live reviewee channel chat, photos & reactions' },
+    { view: 'community', ico: '💬', title: 'Community Chat', desc: 'Live reviewee channel chat, photos & reactions', dot: hasUnreadCommunity },
     { view: 'games', ico: '📝', title: 'Quiz Challenge Arena', desc: '1v1 and Team Quiz Challenges using public question banks', badge: Number($('navGamesBadge')?.textContent || 0) },
     { view: 'wall', ico: '📰', title: 'Community Wall', desc: 'Post status updates, comment and react with reviewees' },
     { view: 'profile', ico: '◎', title: 'My Student Profile', desc: 'Edit your name, gender, birthday, address, school & photo' },
     { view: 'study', ico: '◷', title: 'Study Tools & Calendar', desc: 'Pomodoro timer, schedule & personal calendar' },
     { view: 'journal', ico: '▤', title: 'Study Journal & Notes', desc: 'Organize personal notes by title and topic' },
-    { view: 'announcements', ico: '✉', title: 'Announcements', desc: 'Official updates from the review center' },
+    { view: 'announcements', ico: '✉', title: 'Announcements', desc: 'Official updates from the review center', dot: hasUnreadAnnouncements },
     { view: 'resources', ico: '🎓', title: 'Lectures, Videos & Resources', desc: 'Upload lectures, videos, PDFs and review materials for students' },
     { view: 'settings', ico: '⚙', title: 'Theme & Settings', desc: 'Appearance skins & board exam target date' },
     { view: 'mediahub', ico: '🎵', title: 'Music & Video Hub', desc: 'Play audio and video lessons' },
@@ -686,7 +690,7 @@ function renderMenuHub() {
             <div class="fb-menu-tile-title">${esc(it.title)}</div>
             <div class="fb-menu-tile-desc">${esc(it.desc)}</div>
           </div>
-          ${it.badge ? `<span class="nav-red-badge">${it.badge}</span>` : ''}
+          ${it.badge ? `<span class="nav-red-badge">${it.badge}</span>` : ''}${it.dot ? '<span class="menu-notification-dot" title="Unread notifications"></span>' : ''}
         </button>
       `).join('')}
     </div>
@@ -1170,6 +1174,37 @@ async function checkUnreadMessages() {
       alertBtn.classList.add('hidden');
     }
   }
+  refreshSectionNotificationDots();
+}
+
+function notificationSeenKey(kind) { return `sejane-${kind}-seen-${user?.id || 'guest'}`; }
+function getSeenNotificationIds(kind) { try { return new Set(JSON.parse(localStorage.getItem(notificationSeenKey(kind)) || '[]').map(String)); } catch { return new Set(); } }
+function setSeenNotificationIds(kind, ids) { try { localStorage.setItem(notificationSeenKey(kind), JSON.stringify([...ids].slice(-250))); } catch (_) {} }
+function paintNotificationDot(id, visible) { const el = $(id); if (el) el.classList.toggle('hidden', !visible); }
+async function refreshSectionNotificationDots() {
+  if (!user || !supabase || isDemoSession) return;
+  try {
+    const { data: announcements } = await supabase.from('announcements').select('id').order('created_at', { ascending: false }).limit(50);
+    const announcementIds = (announcements || []).map(x => String(x.id));
+    const seenAnnouncements = getSeenNotificationIds('announcements');
+    hasUnreadAnnouncements = announcementIds.some(id => !seenAnnouncements.has(id));
+  } catch (_) {}
+  try {
+    const { data: community } = await supabase.from('community_messages').select('id,sender_id').neq('sender_id', user.id).order('created_at', { ascending: false }).limit(50);
+    const communityIds = (community || []).map(x => String(x.id));
+    const seenCommunity = getSeenNotificationIds('community');
+    hasUnreadCommunity = communityIds.some(id => !seenCommunity.has(id));
+  } catch (_) {}
+  paintNotificationDot('navAnnouncementsDot', hasUnreadAnnouncements);
+  paintNotificationDot('navCommunityDot', hasUnreadCommunity);
+}
+function markSectionNotificationsRead(kind, rows) {
+  const ids = getSeenNotificationIds(kind);
+  (rows || []).forEach(row => { if (row?.id != null) ids.add(String(row.id)); });
+  setSeenNotificationIds(kind, ids);
+  if (kind === 'announcements') hasUnreadAnnouncements = false;
+  if (kind === 'community') hasUnreadCommunity = false;
+  paintNotificationDot(kind === 'announcements' ? 'navAnnouncementsDot' : 'navCommunityDot', false);
 }
 
 async function checkChallengeNotifications() {
@@ -1445,7 +1480,10 @@ window.deleteSingleQuestion = async (bankId, questionId) => {
 
 function renderBanks() {
   const portalSubjects = PORTAL_SUBJECTS[activePortal] || PORTAL_SUBJECTS.electrical;
-  let filtered = banks.filter(b => portalSubjects.some(subject => subject.toLowerCase() === (b.subject || '').toLowerCase()));
+  const myOnly = window.myBankOnly === true;
+  let filtered = myOnly
+    ? banks.filter(b => b.owner_id === user?.id)
+    : banks.filter(b => b.is_public && portalSubjects.some(subject => subject.toLowerCase() === (b.subject || '').toLowerCase()));
   if (activeSubjectFilter !== 'all') {
     filtered = filtered.filter(b => (b.subject || '').toLowerCase() === activeSubjectFilter.toLowerCase());
     if (activeSubtopicFilter && activeSubtopicFilter !== 'All') {
@@ -1458,12 +1496,16 @@ function renderBanks() {
   content.innerHTML = `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
       <div>
-        <h2>Segregated Question Bank Library</h2>
-        <p class="muted">Create or remove banks anytime, and choose or type any subject and topic you want.</p>
+        <h2>Question Bank Library</h2>
+        <p class="muted">Browse public banks or open your private collection in My MCQ Bank.</p>
       </div>
       <button type="button" class="primary" onclick="window.newBank()">+ New bank</button>
     </div>
 
+    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+      <button type="button" class="filter-pill ${!myOnly ? 'active-filter' : ''}" onclick="window.showPublicBanks()">🌐 Public Bank</button>
+      <button type="button" class="filter-pill ${myOnly ? 'active-filter' : ''}" onclick="window.showMyBanks()">📁 My MCQ Bank</button>
+    </div>
     <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
       <button type="button" class="filter-pill ${activeSubjectFilter === 'all' ? 'active-filter' : ''}" onclick="window.subjectBanks('all')"><span>All Subjects</span></button>
       ${portalSubjects.map(subject => `<button type="button" class="filter-pill ${activeSubjectFilter === subject ? 'active-filter' : ''}" onclick="window.subjectBanks('${subject}')">${subjectLogoSVG(subject, 'subject-logo-sm')}<span>${subject}</span></button>`).join('')}
@@ -1479,11 +1521,15 @@ function renderBanks() {
     ` : ''}
 
     <details class="bank-accordion" open>
-      <summary><span>📚 ${activeSubjectFilter === 'all' ? 'All' : activeSubjectFilter} ${activeSubtopicFilter !== 'All' ? `› ${activeSubtopicFilter}` : ''} Question Banks</span><small>${filtered.length} bank${filtered.length === 1 ? '' : 's'}</small></summary>
+      <summary><span>${myOnly ? '📁 My MCQ Bank' : '📚 Public Question Banks'} · ${activeSubjectFilter === 'all' ? 'All Subjects' : activeSubjectFilter} ${activeSubtopicFilter !== 'All' ? `› ${activeSubtopicFilter}` : ''}</span><small>${filtered.length} bank${filtered.length === 1 ? '' : 's'}</small></summary>
       <div id="bankList">${bankListHTML(filtered)}</div>
     </details>
   </div>`;
 }
+
+window.myBankOnly = false;
+window.showPublicBanks = () => { window.myBankOnly = false; renderBanks(); };
+window.showMyBanks = () => { window.myBankOnly = true; activeSubjectFilter = 'all'; activeSubtopicFilter = 'All'; renderBanks(); };
 
 window.subjectBanks = subject => {
   activeSubjectFilter = subject;
@@ -1505,7 +1551,7 @@ function bankModal(bank = null) {
   const ceo = isCeoAccount(user?.email, profile?.role);
   const defaultSubject = bank?.subject || (activeSubjectFilter !== 'all' ? activeSubjectFilter : (PORTAL_SUBJECTS[activePortal] || PORTAL_SUBJECTS.electrical)[0]);
   const defaultSubtopic = bank?.subtopic || (SUBJECT_SUBTOPICS[defaultSubject]?.[0] || '');
-  const defaultPublic = bank ? Boolean(bank.is_public) : true;
+  const defaultPublic = bank ? Boolean(bank.is_public) : false;
   const allPresetTopics = [...new Set(Object.values(SUBJECT_SUBTOPICS).flat())];
   const availableSubjects = [...new Set([...PORTAL_SUBJECTS.electrical, 'Pre-Board', 'Mock Exam'])];
 
@@ -1537,7 +1583,7 @@ function bankModal(bank = null) {
         <span>Publish to <b>Public Question Bank</b> (Visible to all reviewees &amp; Challenge Arena)</span>
       </label>
       <div style="padding:10px 12px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);font-size:12px;color:#cbd5e1;margin-top:6px">
-        🌐 <b>Public sharing:</b> Reviewees may publish their own banks so other students can practice them.
+        🔒 <b>Private by default:</b> Your bank stays in My MCQ Bank. Turn on Public Question Bank only when you want to share it with reviewees.
       </div>
       <div style="display:flex;gap:10px;margin-top:16px">
         <button type="submit" class="primary">${bank ? 'Save Changes' : 'Create Bank'}</button>
@@ -1791,6 +1837,7 @@ function savePracticeSession() {
       index: quizIndex,
       answers: quizAnswers,
       checked: quizChecked,
+      mistakesReview: isMistakesReview,
       savedAt: Date.now()
     });
     // sessionStorage is fast for the current tab; localStorage survives tab discard/reload.
@@ -1820,6 +1867,7 @@ function restorePracticeSession() {
     quizIndex = Math.min(Math.max(Number(saved.index) || 0, 0), quizQuestions.length - 1);
     quizAnswers = saved.answers || {};
     quizChecked = saved.checked || {};
+    isMistakesReview = Boolean(saved.mistakesReview);
     // Synchronize both stores immediately so the restored position remains durable.
     sessionStorage.setItem(practiceStorageKey(), raw);
     localStorage.setItem(practiceStorageKey(), raw);
@@ -1901,6 +1949,7 @@ window.practiceBank = async id => {
   loadedQuestions = shuffleArray(remaining);
 
   activeBank = b;
+  isMistakesReview = false;
   quizQuestions = loadedQuestions;
   quizIndex = 0;
   quizAnswers = {};
@@ -1921,6 +1970,7 @@ function renderQuiz() {
   const wrongCount = checkedIndices.length - correctCount;
   const accuracyPct = checkedIndices.length ? Math.round((correctCount / checkedIndices.length) * 100) : 0;
   const progressPct = Math.round((checkedIndices.length / quizQuestions.length) * 100);
+  const wrongQuestionIndices = checkedIndices.filter(i => quizAnswers[i] !== quizQuestions[i]?.correct_answer);
 
   content.innerHTML = `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
@@ -1928,7 +1978,7 @@ function renderQuiz() {
         ${subjectLogoSVG(activeBank.subject, 'subject-logo-lg')}
         <div>
           <span class="mono" style="color:#00f0ff;font-size:12px;font-weight:700">${esc(activeBank.subject)} › ${esc(activeBank.subtopic || 'General')} · ${esc(activeBank.title)}</span>
-          <h2 style="margin-top:4px">Practice mode</h2>
+          <h2 style="margin-top:4px">${isMistakesReview ? 'Mistakes Review' : 'Practice mode'}</h2>
         </div>
       </div>
       <button type="button" class="logout" style="width:auto" onclick="window.backBanks()">Exit practice</button>
@@ -1961,26 +2011,51 @@ function renderQuiz() {
       <span>Question ${quizIndex + 1} of ${quizQuestions.length} (No-Repeat Random Deck)</span>
       <span>${quizQuestions.length - checkedIndices.length} remaining · ${progressPct}% done</span>
     </div>
-    <div style="font-size:16px;font-weight:600;margin:14px 0;line-height:1.5">${esc(q.question_text)}</div>
-    <div id="choices" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
-      ${['A', 'B', 'C', 'D'].map(l => {
-        const val = q['choice_' + l.toLowerCase()];
-        const isCorrectChoice = answered && l === q.correct_answer;
-        const isWrongChoice = answered && l === selected && selected !== q.correct_answer;
-        const border = isCorrectChoice ? '#10b981' : isWrongChoice ? '#f43f5e' : 'rgba(56,189,248,0.25)';
-        const background = isCorrectChoice ? 'rgba(16,185,129,0.16)' : isWrongChoice ? 'rgba(244,63,94,0.14)' : 'rgba(5,10,22,0.8)';
-        return `<label style="display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:10px;border:1px solid ${border};background:${background};cursor:${answered ? 'default' : 'pointer'}">
-          <input type="radio" name="choice" value="${l}" style="width:auto;margin:0" ${selected === l ? 'checked' : ''} ${answered ? 'disabled' : `onchange="window.checkAnswer('${l}')"`}>
-          <b>${l}.</b> <span>${esc(val)}</span>
-          ${isCorrectChoice ? '<strong style="margin-left:auto;color:#10b981">✓ Correct</strong>' : ''}
-          ${isWrongChoice ? '<strong style="margin-left:auto;color:#f43f5e">✗ Your answer</strong>' : ''}
-        </label>`;
-      }).join('')}
-    </div>
-    ${answered ? feedbackHTML(q, selected) : `<p class="muted" style="font-size:12px;margin:8px 0">Select an option to immediately reveal the correct answer and explanation.</p>`}
-    <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
-      <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" ${quizIndex === 0 ? 'disabled' : ''} onclick="window.quizPrev()">← Previous</button>
-      <button type="button" class="primary" onclick="window.quizNext()">${quizIndex === quizQuestions.length - 1 ? 'Finish' : 'Next question →'}</button>
+    <div class="practice-workspace">
+      <section class="practice-question-pane">
+        <div style="font-size:16px;font-weight:600;margin:14px 0;line-height:1.5">${esc(q.question_text)}</div>
+        <div id="choices" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+          ${['A', 'B', 'C', 'D'].map(l => {
+            const val = q['choice_' + l.toLowerCase()];
+            const isCorrectChoice = answered && l === q.correct_answer;
+            const isWrongChoice = answered && l === selected && selected !== q.correct_answer;
+            const border = isCorrectChoice ? '#10b981' : isWrongChoice ? '#f43f5e' : 'rgba(56,189,248,0.25)';
+            const background = isCorrectChoice ? 'rgba(16,185,129,0.16)' : isWrongChoice ? 'rgba(244,63,94,0.14)' : 'rgba(5,10,22,0.8)';
+            return `<label style="display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:10px;border:1px solid ${border};background:${background};cursor:${answered ? 'default' : 'pointer'}">
+              <input type="radio" name="choice" value="${l}" style="width:auto;margin:0" ${selected === l ? 'checked' : ''} ${answered ? 'disabled' : `onchange="window.checkAnswer('${l}')"`}>
+              <b>${l}.</b> <span>${esc(val)}</span>
+              ${isCorrectChoice ? '<strong style="margin-left:auto;color:#10b981">✓ Correct</strong>' : ''}
+              ${isWrongChoice ? '<strong style="margin-left:auto;color:#f43f5e">✗ Your answer</strong>' : ''}
+            </label>`;
+          }).join('')}
+        </div>
+        ${answered ? feedbackHTML(q, selected) : `<p class="muted" style="font-size:12px;margin:8px 0">Select an option to immediately reveal the correct answer and explanation.</p>`}
+        <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
+          <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" ${quizIndex === 0 ? 'disabled' : ''} onclick="window.quizPrev()">← Previous</button>
+          <button type="button" class="primary" onclick="window.quizNext()">${quizIndex === quizQuestions.length - 1 ? 'Finish' : 'Next question →'}</button>
+        </div>
+      </section>
+      <aside class="practice-mistakes-panel" aria-live="polite">
+        <div class="practice-mistakes-heading">
+          <div><strong>⚠ Mistakes to Review</strong><small>Updates while you practice</small></div>
+          <span class="practice-mistake-count">${wrongQuestionIndices.length}</span>
+        </div>
+        ${wrongQuestionIndices.length ? `<div class="practice-mistakes-list">
+          ${wrongQuestionIndices.map((i, n) => {
+            const missed = quizQuestions[i];
+            const yourAnswer = quizAnswers[i];
+            const correctAnswer = missed.correct_answer;
+            return `<button type="button" class="practice-mistake-item ${i === quizIndex ? 'active' : ''}" onclick="window.jumpToQuestion(${i})">
+              <span class="practice-mistake-number">Q${i + 1}</span>
+              <span class="practice-mistake-copy">
+                <b>${esc((missed.question_text || 'Question').slice(0, 105))}${(missed.question_text || '').length > 105 ? '…' : ''}</b>
+                <small>Your answer: ${esc(yourAnswer)} · Correct: ${esc(correctAnswer)}</small>
+              </span>
+              <span class="practice-mistake-arrow">↗</span>
+            </button>`;
+          }).join('')}
+        </div><p class="practice-mistakes-hint">Select any item to revisit its correct answer and explanation.</p>` : `<div class="practice-no-mistakes">✓ No mistakes yet. Keep going!</div>`}
+      </aside>
     </div>
   </div>`;
 }
@@ -2008,6 +2083,13 @@ window.checkAnswer = choice => {
   savePracticeSession();
   renderQuiz();
 };
+window.jumpToQuestion = index => {
+  const target = Number(index);
+  if (!Number.isInteger(target) || target < 0 || target >= quizQuestions.length) return;
+  quizIndex = target;
+  savePracticeSession();
+  renderQuiz();
+};
 window.quizPrev = () => {
   if (quizIndex > 0) {
     quizIndex--;
@@ -2021,24 +2103,39 @@ window.quizNext = () => {
     savePracticeSession();
     renderQuiz();
   } else {
-    const correct = quizQuestions.filter((q, i) => quizAnswers[i] === q.correct_answer).length;
-    const wrong = quizQuestions.length - correct;
+    const correct = quizQuestions.filter((q, i) => Boolean(quizChecked[i]) && quizAnswers[i] === q.correct_answer).length;
+    const wrongQuestions = quizQuestions.filter((q, i) => Boolean(quizChecked[i]) && quizAnswers[i] !== q.correct_answer);
+    const wrong = wrongQuestions.length;
+    const skipped = quizQuestions.length - correct - wrong;
     const pct = quizQuestions.length ? Math.round((correct / quizQuestions.length) * 100) : 0;
+    const wasMistakesReview = isMistakesReview;
     content.innerHTML = `<div class="card">
-      <h2>Practice session completed</h2>
+      <h2>${wasMistakesReview ? 'Mistakes Review Completed' : 'Practice Session Completed'}</h2>
       <div class="mono" style="font-size:32px;font-weight:800;color:#00f0ff;margin:10px 0">${correct} / ${quizQuestions.length} (${pct}%)</div>
-      <div style="display:flex;gap:16px;margin-bottom:16px;font-size:15px">
-        <span style="color:#10b981;font-weight:800">✓ Tama: ${correct}</span>
-        <span style="color:#f43f5e;font-weight:800">✗ Mali: ${wrong}</span>
+      <div style="display:flex;gap:16px;margin-bottom:16px;font-size:15px;flex-wrap:wrap">
+        <span style="color:#10b981;font-weight:800">✓ Correct: ${correct}</span>
+        <span style="color:#f43f5e;font-weight:800">✗ Incorrect: ${wrong}</span>
+        ${skipped ? `<span class="muted">Not answered: ${skipped}</span>` : ''}
       </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap">
+      ${!wasMistakesReview && wrongQuestions.length ? `<div class="card" style="margin:12px 0;border:1px solid rgba(244,63,94,.45)"><h3>⚠ Your mistakes are ready</h3><p class="muted">Answer only the ${wrongQuestions.length} question${wrongQuestions.length === 1 ? '' : 's'} you got wrong. This is a separate round from your regular practice.</p><button type="button" class="primary" onclick="window.startMistakesReview()">↻ Answer My Mistakes (${wrongQuestions.length})</button></div>` : ''}
+      ${!wasMistakesReview && !wrongQuestions.length ? '<p style="color:#10b981;font-weight:700">Excellent! You got every question right. No mistakes to review.</p>' : ''}
+      ${wasMistakesReview && wrongQuestions.length ? `<button type="button" class="primary" onclick="window.retryMistakesReview()">↻ Retry Incorrect Questions (${wrongQuestions.length})</button>` : ''}
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
+        ${wasMistakesReview ? '' : `<button type="button" class="primary" style="background:rgba(255,255,255,0.15);color:#fff;box-shadow:none" onclick="window.reviewAll()">Review original answers</button>`}
         <button type="button" class="primary" onclick="window.practiceBank('${esc(activeBank.id)}')">▶ Practice Next Unseen Set</button>
-        <button type="button" class="primary" style="background:rgba(255,255,255,0.15);color:#fff;box-shadow:none" onclick="window.reviewAll()">Review answers</button>
         <button type="button" class="primary" style="background:rgba(255,255,255,0.12);color:#fff;box-shadow:none" onclick="window.backBanks()">Return to banks</button>
       </div>
     </div>`;
   }
 };
+window.startMistakesReview = () => {
+  const missed = quizQuestions.filter((q, i) => quizAnswers[i] !== q.correct_answer);
+  if (!missed.length) return toast('No incorrect answers to review.');
+  quizQuestions = shuffleArray(missed);
+  quizIndex = 0; quizAnswers = {}; quizChecked = {}; isMistakesReview = true;
+  savePracticeSession(); renderQuiz();
+};
+window.retryMistakesReview = () => window.startMistakesReview();
 window.reviewAll = () => {
   quizIndex = 0;
   savePracticeSession();
@@ -2046,6 +2143,7 @@ window.reviewAll = () => {
 };
 window.backBanks = async () => {
   isPracticing = false;
+  isMistakesReview = false;
   clearPracticeSession();
   clearBulkImportState();
   // Remove only the temporary Bulk Import history entry, never the real page history.
@@ -2292,7 +2390,7 @@ async function renderChat() {
       <form id="sendForm" class="messenger-composer">
         <label class="chat-upload" title="Send picture or image">
           🖼️ Photo
-          <input id="chatAttachment" type="file" accept="image/*,.pdf,.doc,.docx">
+          <input id="chatAttachment" type="file" accept="*/*">
         </label>
         <input id="messageInput" type="text" placeholder="Aa — Type a message or attach an image…" autocomplete="off" ${(!selectedFriend && !selectedGroupId) ? 'disabled' : ''}>
         <button type="submit" class="primary" ${(!selectedFriend && !selectedGroupId) ? 'disabled' : ''}>Send ➤</button>
@@ -2334,7 +2432,16 @@ async function renderChat() {
 
     if (selectedGroupId) {
       if (isDemoSession || !supabase) return toast('Group chats need the live Supabase database setup.');
-      const { error: groupSendError } = await supabase.from('chat_group_messages').insert({ group_id: selectedGroupId, sender_id: user.id, body: msg || (file ? `📎 ${file.name}` : '') });
+      let groupBody = msg;
+      if (file) {
+        const safeName = (file.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
+        const path = `${user.id}/groups/${selectedGroupId}/${Date.now()}-${safeName}`;
+        const { error: uploadError } = await supabase.storage.from('chat-files').upload(path, file, { upsert: false, contentType: file.type || 'application/octet-stream' });
+        if (uploadError) return toast(`File upload failed: ${uploadError.message}`);
+        const fileUrl = supabase.storage.from('chat-files').getPublicUrl(path).data?.publicUrl || '';
+        groupBody += `${groupBody ? '\n' : ''}📎 ${file.name}: ${fileUrl}`;
+      }
+      const { error: groupSendError } = await supabase.from('chat_group_messages').insert({ group_id: selectedGroupId, sender_id: user.id, body: groupBody || '' });
       if (groupSendError) return toast(`Could not send group message: ${groupSendError.message}`);
       $('messageInput').value = ''; $('chatAttachment').value = ''; $('chatImgPreviewBar').classList.add('hidden');
       await loadMessages(true); return;
@@ -2554,6 +2661,11 @@ async function togglePrivateMessageReaction(messageId, emoji) {
   } catch (err) { toast(`Reaction not saved: ${err.message}`); }
 }
 
+function formatMessageBody(value) {
+  const raw = String(value || '');
+  return esc(raw).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>').replace(/\n/g, '<br>');
+}
+
 function renderMessengerBubble(m, p, reactions = []) {
   const mine = m.sender_id === user.id;
   const unsentAll = isMessageUnsentForEveryone(m);
@@ -2572,10 +2684,11 @@ function renderMessengerBubble(m, p, reactions = []) {
   }
 
   const isImage = (m.attachment_type || '').startsWith('image/') || /\.(png|jpg|jpeg|webp|gif)$/i.test(m.attachment_url || '');
+  const isVideo = (m.attachment_type || '').startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(m.attachment_name || m.attachment_url || '');
   const attachment = m.attachment_url
     ? (isImage
         ? `<img class="chat-attachment-image" src="${esc(m.attachment_url)}" alt="Shared image" loading="lazy">`
-        : `<a class="file-chip" href="${esc(m.attachment_url)}" target="_blank" rel="noopener">📎 ${esc(m.attachment_name || 'Download file')}</a>`)
+        : isVideo ? `<video controls preload="metadata" style="max-width:280px;width:100%;border-radius:10px" src="${esc(m.attachment_url)}"></video>` : `<a class="file-chip" href="${esc(m.attachment_url)}" target="_blank" rel="noopener">📎 ${esc(m.attachment_name || 'Download file')}</a>`)
     : '';
   const reactionBar = ['👍','❤️','😂','🔥','👏'].map(emoji => {
     const group = reactions.filter(r => r.emoji === emoji);
@@ -2588,7 +2701,7 @@ function renderMessengerBubble(m, p, reactions = []) {
     <div>
       ${!mine ? `<div style="font-size:11px;color:#94a3b8;margin:0 0 3px 6px">${esc(p.display_name || 'Reviewee')}</div>` : ''}
       <div class="msg-bubble-fb">
-        ${m.body && m.body !== '📷 Sent an image' ? `<div>${esc(m.body)}</div>` : ''}
+        ${m.body && m.body !== '📷 Sent an image' ? `<div>${formatMessageBody(m.body)}</div>` : ''}
         ${attachment}
       </div>
       <div class="message-reactions" style="margin-top:4px">${reactionBar}</div>
@@ -2947,7 +3060,7 @@ function setupCallSignaling() {
 function ensureCallWindow() {
   let modal = $('sejaneCallWindow'); if (modal) return modal;
   modal = document.createElement('div'); modal.id = 'sejaneCallWindow'; modal.className = 'call-overlay';
-  modal.innerHTML = `<div class="call-window"><div class="call-window-head"><strong id="callWindowTitle">SEJANE Call</strong><span id="callWindowStatus">Connecting…</span></div><div class="call-video-stage"><video id="callRemoteVideo" autoplay playsinline></video><video id="callLocalVideo" autoplay muted playsinline></video><div id="callAudioAvatar">📞</div></div><div class="call-controls"><button id="callMuteBtn" type="button">🎙️ Mute</button><button id="callCameraBtn" type="button">📷 Camera off</button><button id="callEndBtn" type="button" class="call-end-btn">☎ End</button></div></div>`;
+  modal.innerHTML = `<div class="call-window"><div class="call-window-head"><strong id="callWindowTitle">SEJANE Call</strong><span id="callWindowStatus">Connecting…</span></div><div class="call-video-stage"><video id="callRemoteVideo" autoplay muted playsinline></video><audio id="callRemoteAudio" autoplay></audio><video id="callLocalVideo" autoplay muted playsinline></video><div id="callAudioAvatar">📞</div></div><div class="call-controls"><button id="callMuteBtn" type="button">🎙️ Mute</button><button id="callCameraBtn" type="button">📷 Camera off</button><button id="callEndBtn" type="button" class="call-end-btn">☎ End</button></div></div>`;
   document.body.appendChild(modal);
   $('callEndBtn').onclick = () => endActiveCall(true);
   $('callMuteBtn').onclick = () => { const t = activeCall?.stream?.getAudioTracks?.()[0]; if (t) { t.enabled = !t.enabled; $('callMuteBtn').textContent = t.enabled ? '🎙️ Mute' : '🔇 Unmute'; } };
@@ -2957,9 +3070,36 @@ function ensureCallWindow() {
 async function makePeerConnection(peerId, media) {
   const pc = new RTCPeerConnection({ iceServers: callIceServers });
   const remoteStream = new MediaStream();
-  pc.ontrack = e => { e.streams[0]?.getTracks().forEach(t => remoteStream.addTrack(t)); $('callRemoteVideo').srcObject = remoteStream; $('callAudioAvatar').style.display = media === 'audio' ? 'grid' : 'none'; };
-  pc.onicecandidate = e => { if (e.candidate) callSignalTarget(peerId, { type: 'ice', candidate: e.candidate }).catch(err => { console.error('[SEJANE ICE]', err); if ($('callWindowStatus')) $('callWindowStatus').textContent = 'Connection signaling error'; }); };
-  pc.onconnectionstatechange = () => { if (activeCall && ['failed','disconnected','closed'].includes(pc.connectionState)) $('callWindowStatus').textContent = `Call ${pc.connectionState}`; else if (pc.connectionState === 'connected') $('callWindowStatus').textContent = 'Connected'; };
+  pc.ontrack = async e => {
+    if (e.track && !remoteStream.getTracks().some(t => t.id === e.track.id)) remoteStream.addTrack(e.track);
+    const remoteVideo = $('callRemoteVideo');
+    const remoteAudio = $('callRemoteAudio');
+    if (remoteVideo) {
+      remoteVideo.srcObject = remoteStream;
+      remoteVideo.muted = true; // Remote sound is played by the dedicated audio element below.
+      remoteVideo.style.display = media === 'video' ? 'block' : 'none';
+      try { await remoteVideo.play(); } catch (err) { console.warn('[SEJANE remote video autoplay]', err); }
+    }
+    if (remoteAudio) {
+      remoteAudio.srcObject = remoteStream;
+      try { await remoteAudio.play(); } catch (err) { console.warn('[SEJANE remote audio autoplay]', err); }
+    }
+    if ($('callAudioAvatar')) $('callAudioAvatar').style.display = media === 'audio' ? 'grid' : 'none';
+  };
+  pc.onicecandidate = e => {
+    if (e.candidate) callSignalTarget(peerId, { type: 'ice', callId: activeCall?.callId, candidate: e.candidate })
+      .catch(err => { console.error('[SEJANE ICE]', err); if ($('callWindowStatus')) $('callWindowStatus').textContent = 'Connection signaling error'; });
+  };
+  pc.onconnectionstatechange = () => {
+    if (!activeCall || activeCall.pc !== pc) return;
+    if (pc.connectionState === 'connected') $('callWindowStatus').textContent = 'Connected';
+    else if (['failed','disconnected','closed'].includes(pc.connectionState)) $('callWindowStatus').textContent = `Call ${pc.connectionState}`;
+  };
+  pc.oniceconnectionstatechange = () => {
+    if (!activeCall || activeCall.pc !== pc) return;
+    if (pc.iceConnectionState === 'checking') $('callWindowStatus').textContent = 'Finding a secure connection…';
+    if (pc.iceConnectionState === 'failed') $('callWindowStatus').textContent = 'Network connection failed (TURN relay may be needed)';
+  };
   return { pc, remoteStream };
 }
 window.startVoiceVideoCall = async media => {
@@ -2974,7 +3114,7 @@ window.startVoiceVideoCall = async media => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: media === 'video' });
     const { pc, remoteStream } = await makePeerConnection(selectedFriend, media);
     stream.getTracks().forEach(t => pc.addTrack(t, stream));
-    activeCall = { peerId: selectedFriend, media, stream, remoteStream, pc, callId: crypto.randomUUID(), direction: 'outgoing' };
+    activeCall = { peerId: selectedFriend, media, stream, remoteStream, pc, callId: crypto.randomUUID(), direction: 'outgoing', pendingIce: [] };
     ensureCallWindow(); $('callWindowTitle').textContent = media === 'video' ? 'Video call' : 'Voice call'; $('callWindowStatus').textContent = 'Calling…'; $('callLocalVideo').srcObject = stream; $('callLocalVideo').style.display = media === 'video' ? 'block' : 'none'; $('callRemoteVideo').style.display = media === 'video' ? 'block' : 'none'; $('callAudioAvatar').style.display = media === 'audio' ? 'grid' : 'none';
     const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
     await callSignalTarget(selectedFriend, { type: 'offer', callId: activeCall.callId, media, sdp: offer });
@@ -2982,17 +3122,68 @@ window.startVoiceVideoCall = async media => {
 };
 async function handleCallSignal(signal) {
   if (!signal || signal.from === user?.id) return;
-  if (signal.type === 'offer') {
-    if (activeCall) { callSignalTarget(signal.from, { type: 'busy', callId: signal.callId }).catch(console.error); return; }
-    pendingCallOffer = signal; pendingCallIce = [];
-    const modal = document.createElement('div'); modal.id = 'incomingCallModal'; modal.className = 'call-overlay'; modal.innerHTML = `<div class="call-window incoming-call-card"><div style="font-size:42px">${signal.media === 'video' ? '🎥' : '📞'}</div><h2>${esc(signal.fromName || 'Friend')}</h2><p>Incoming ${signal.media === 'video' ? 'video' : 'voice'} call</p><div class="call-controls"><button id="acceptIncomingCall" class="primary">Accept</button><button id="rejectIncomingCall" class="call-end-btn">Decline</button></div></div>`; document.body.appendChild(modal);
-    $('acceptIncomingCall').onclick = () => acceptIncomingCall(); $('rejectIncomingCall').onclick = () => { callSignalTarget(signal.from, { type: 'reject', callId: signal.callId }).catch(console.error); modal.remove(); pendingCallOffer = null; }; return;
+
+  if (signal.type === 'ice' && signal.candidate && (!activeCall || signal.callId !== activeCall.callId)) {
+    if (signal.callId && pendingCallOffer?.callId === signal.callId) {
+      pendingCallIce.push(signal.candidate);
+    } else if (signal.callId) {
+      const queued = pendingCallIceById.get(signal.callId) || [];
+      queued.push(signal.candidate);
+      pendingCallIceById.set(signal.callId, queued);
+    }
+    return;
   }
-  if (!activeCall || signal.callId !== activeCall.callId) { if (signal.type === 'ice' && signal.candidate && pendingCallOffer?.callId === signal.callId) pendingCallIce.push(signal.candidate); return; }
-  if (signal.type === 'answer') { await activeCall.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp)); for (const c of (activeCall.pendingIce || [])) { try { await activeCall.pc.addIceCandidate(new RTCIceCandidate(c)); } catch (_) {} } activeCall.pendingIce = []; $('callWindowStatus').textContent = 'Connecting…'; }
-  if (signal.type === 'ice' && signal.candidate) { if (!activeCall.pc.remoteDescription) (activeCall.pendingIce ||= []).push(signal.candidate); else { try { await activeCall.pc.addIceCandidate(new RTCIceCandidate(signal.candidate)); } catch (_) {} } }
-  if (signal.type === 'hangup' || signal.type === 'reject') { await endActiveCall(false); toast(signal.type === 'reject' ? 'Call declined.' : 'Call ended.'); }
-  if (signal.type === 'busy') { await endActiveCall(false); toast('Friend is currently in another call.'); }
+
+  if (signal.type === 'offer') {
+    if (activeCall) {
+      callSignalTarget(signal.from, { type: 'busy', callId: signal.callId }).catch(console.error);
+      return;
+    }
+    pendingCallOffer = signal;
+    pendingCallIce = pendingCallIceById.get(signal.callId) || [];
+    pendingCallIceById.delete(signal.callId);
+    const previous = $('incomingCallModal');
+    previous?.remove();
+    const modal = document.createElement('div');
+    modal.id = 'incomingCallModal';
+    modal.className = 'call-overlay';
+    modal.innerHTML = `<div class="call-window incoming-call-card"><div style="font-size:42px">${signal.media === 'video' ? '🎥' : '📞'}</div><h2>${esc(signal.fromName || 'Friend')}</h2><p>Incoming ${signal.media === 'video' ? 'video' : 'voice'} call</p><div class="call-controls"><button id="acceptIncomingCall" class="primary">Accept</button><button id="rejectIncomingCall" class="call-end-btn">Decline</button></div></div>`;
+    document.body.appendChild(modal);
+    $('acceptIncomingCall').onclick = () => acceptIncomingCall();
+    $('rejectIncomingCall').onclick = () => {
+      callSignalTarget(signal.from, { type: 'reject', callId: signal.callId }).catch(console.error);
+      modal.remove();
+      pendingCallOffer = null;
+      pendingCallIce = [];
+      pendingCallIceById.delete(signal.callId);
+    };
+    return;
+  }
+
+  if (!activeCall || signal.callId !== activeCall.callId) return;
+  if (signal.type === 'answer') {
+    await activeCall.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+    for (const c of (activeCall.pendingIce || [])) {
+      try { await activeCall.pc.addIceCandidate(new RTCIceCandidate(c)); } catch (err) { console.warn('[SEJANE queued ICE]', err); }
+    }
+    activeCall.pendingIce = [];
+    $('callWindowStatus').textContent = 'Connecting…';
+  }
+  if (signal.type === 'ice' && signal.candidate) {
+    if (!activeCall.pc.remoteDescription) (activeCall.pendingIce ||= []).push(signal.candidate);
+    else {
+      try { await activeCall.pc.addIceCandidate(new RTCIceCandidate(signal.candidate)); }
+      catch (err) { console.warn('[SEJANE ICE candidate]', err); }
+    }
+  }
+  if (signal.type === 'hangup' || signal.type === 'reject') {
+    await endActiveCall(false);
+    toast(signal.type === 'reject' ? 'Call declined.' : 'Call ended.');
+  }
+  if (signal.type === 'busy') {
+    await endActiveCall(false);
+    toast('Friend is currently in another call.');
+  }
 }
 async function acceptIncomingCall() {
   const offer = pendingCallOffer; if (!offer) return;
@@ -3001,9 +3192,15 @@ async function acceptIncomingCall() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: offer.media === 'video' });
     const { pc, remoteStream } = await makePeerConnection(offer.from, offer.media);
     stream.getTracks().forEach(t => pc.addTrack(t, stream));
-    activeCall = { peerId: offer.from, media: offer.media, stream, remoteStream, pc, callId: offer.callId, direction: 'incoming' };
+    activeCall = { peerId: offer.from, media: offer.media, stream, remoteStream, pc, callId: offer.callId, direction: 'incoming', pendingIce: [] };
     ensureCallWindow(); $('callWindowTitle').textContent = offer.media === 'video' ? 'Video call' : 'Voice call'; $('callWindowStatus').textContent = 'Connecting…'; $('callLocalVideo').srcObject = stream; $('callLocalVideo').style.display = offer.media === 'video' ? 'block' : 'none'; $('callRemoteVideo').style.display = offer.media === 'video' ? 'block' : 'none'; $('callAudioAvatar').style.display = offer.media === 'audio' ? 'grid' : 'none';
-    await pc.setRemoteDescription(new RTCSessionDescription(offer.sdp)); for (const c of pendingCallIce) { try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (_) {} } pendingCallIce = []; const answer = await pc.createAnswer(); await pc.setLocalDescription(answer); callSignalTarget(offer.from, { type: 'answer', callId: offer.callId, sdp: answer }); pendingCallOffer = null;
+    await pc.setRemoteDescription(new RTCSessionDescription(offer.sdp));
+    for (const c of pendingCallIce) { try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (err) { console.warn('[SEJANE incoming ICE]', err); } }
+    pendingCallIce = [];
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await callSignalTarget(offer.from, { type: 'answer', callId: offer.callId, sdp: answer });
+    pendingCallOffer = null;
   } catch (err) { toast(`Could not answer call: ${err.message}`); await endActiveCall(false); }
 }
 async function endActiveCall(notifyPeer = true) {
@@ -3012,7 +3209,11 @@ async function endActiveCall(notifyPeer = true) {
     try { activeCall.pc?.close(); } catch (_) {}
     activeCall.stream?.getTracks?.().forEach(t => t.stop()); activeCall.remoteStream?.getTracks?.().forEach(t => t.stop());
   }
-  activeCall = null; pendingCallIce = []; $('sejaneCallWindow')?.remove();
+  if (activeCall?.callId) pendingCallIceById.delete(activeCall.callId);
+  activeCall = null; pendingCallIce = [];
+  const remoteAudio = $('callRemoteAudio');
+  if (remoteAudio) { remoteAudio.pause(); remoteAudio.srcObject = null; }
+  $('sejaneCallWindow')?.remove();
 }
 
 /* ============================================================
@@ -3025,14 +3226,14 @@ function renderCommunity() {
         <div>
           <div class="feature-card-title" style="margin-bottom:4px">COMMUNITY CHANNEL LIVE CHAT</div>
           <h2>💬 Community Chat</h2>
-          <p class="muted" style="margin-top:2px">Share study tips, formulas, photos, and click reactions on any message.</p>
+          <p class="muted" style="margin-top:2px">Share study tips, formulas, videos, and files of any type with the community.</p>
         </div>
         <button type="button" class="primary" style="background:linear-gradient(135deg,#d97706,#f59e0b);color:#090d16" onclick="window.navigateToView('games')">📝 Open Quiz Challenges →</button>
       </div>
       <div id="communityChatFeed" class="community-chat-feed" style="height:430px">Loading chat…</div>
       <form id="communityChatForm" class="community-chat-form">
         <input id="communityChatInput" maxlength="4000" placeholder="Message the community channel…" autocomplete="off">
-        <label class="chat-upload">🖼️ Photo/File<input id="communityChatFile" type="file" accept="image/*,.pdf,.doc,.docx"></label>
+        <label class="chat-upload">📎 Attach any file<input id="communityChatFile" type="file" accept="*/*"></label>
         <button class="primary" type="submit">Send</button>
       </form>
     </div>
@@ -3081,6 +3282,7 @@ async function loadCommunityChat(forceScroll = false) {
       return;
     }
     messages = data || [];
+    if (currentView === 'community') markSectionNotificationsRead('community', messages.filter(m => m.sender_id !== user.id));
     const ids = messages.map(m => m.id);
     if (ids.length) {
       const rr = await supabase
@@ -3136,10 +3338,11 @@ async function loadCommunityChat(forceScroll = false) {
       </button>`;
     }).join('');
 
+    const isCommunityVideo = (m.attachment_type || '').startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(m.attachment_name || m.attachment_url || '');
     const attachment = m.attachment_url
       ? ((m.attachment_type || '').startsWith('image/')
           ? `<img class="chat-attachment-image" src="${esc(m.attachment_url)}" alt="attachment" loading="lazy">`
-          : `<a class="file-chip" href="${esc(m.attachment_url)}" target="_blank" rel="noopener">📎 ${esc(m.attachment_name || 'Download')}</a>`)
+          : isCommunityVideo ? `<video controls preload="metadata" style="max-width:280px;width:100%;border-radius:10px" src="${esc(m.attachment_url)}"></video>` : `<a class="file-chip" href="${esc(m.attachment_url)}" target="_blank" rel="noopener">📎 ${esc(m.attachment_name || 'Download')}</a>`)
       : '';
 
     return `<div class="chat-message ${mine ? 'mine' : ''}">
@@ -3147,7 +3350,7 @@ async function loadCommunityChat(forceScroll = false) {
       <div style="min-width:0;max-width:82%">
         <div class="chat-name"><button type="button" class="community-dm-link" onclick="window.openChat('${esc(m.sender_id)}')">${esc(m.profiles?.display_name || 'Member')} · Message privately</button>${ceoBadge(m.profiles?.role === 'ceo')} · <span data-last-active-uid="${esc(m.sender_id)}" style="color:${isUserOnline(m.sender_id) ? '#22c55e' : '#94a3b8'}">${formatLastActiveText(m.sender_id)}</span></div>
         <div class="chat-bubble">
-          ${esc(m.body || '')}
+          ${formatMessageBody(m.body || '')}
           ${attachment ? `<div class="chat-attachment">${attachment}</div>` : ''}
         </div>
         <div class="message-reactions">${reactionBar}</div>
@@ -5075,7 +5278,7 @@ async function renderResources() {
         <option value="ESAS">ESAS</option>
         <option value="General">General</option>
       </select>
-      <input id="resFile" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.ppt,.pptx,.rtf,.odt,.ods,.odp,.zip,.rar,.7z,.json,.xml,.md,image/*,audio/*,video/*" required>
+      <input id="resFile" type="file" accept="*/*" required>
       <button type="submit" class="primary">⬆ Upload Resource</button>
     </form>
 
@@ -5217,9 +5420,10 @@ async function renderAnnouncements() {
   const list=$('announcementList');
   const draw = async () => {
     if (!supabase || isDemoSession) { list.innerHTML='<p class="muted">Announcements will appear here when the site is connected to Supabase.</p>'; return; }
-    const {data,error}=await supabase.from('announcements').select('id,title,body,created_at').order('created_at',{ascending:false}).limit(50);
+    const {data,error}=await supabase.from('announcements').select('id,author_id,title,body,created_at').order('created_at',{ascending:false}).limit(50);
     if (error) { list.innerHTML=`<p class="muted">${esc(error.message)} — run the announcements migration to enable this mailbox.</p>`; return; }
     const rows = data || [], ids = rows.map(a => a.id);
+    markSectionNotificationsRead('announcements', rows);
     let reactions = [];
     if (ids.length) {
       const rr = await supabase.from('announcement_reactions').select('announcement_id,user_id,emoji').in('announcement_id', ids);
@@ -5239,7 +5443,7 @@ async function renderAnnouncements() {
         const who = group.map(r => names.get(r.user_id) || 'Member');
         return `<button type="button" class="message-reaction ${selected ? 'selected' : ''}" data-ann-id="${esc(a.id)}" data-emoji="${emoji}" title="${esc(who.join(', ') || 'Be the first to react')}">${emoji} <span>${group.length || ''}</span>${who.length ? `<small class="reaction-names" style="display:block;font-size:10px;opacity:.78;white-space:normal">${esc(who.join(', '))}</small>` : ''}</button>`;
       }).join('');
-      return `<article class="card" style="margin:10px 0"><h3>${esc(a.title)}</h3><small class="muted">${new Date(a.created_at).toLocaleString()}</small><p style="white-space:pre-wrap;margin-top:10px">${esc(a.body)}</p><div class="message-reactions" style="margin-top:12px">${bar}</div></article>`;
+      return `<article class="card" style="margin:10px 0"><h3>${esc(a.title)}</h3><small class="muted">${new Date(a.created_at).toLocaleString()}</small><p style="white-space:pre-wrap;margin-top:10px">${esc(a.body)}</p>${ceo && a.author_id === user.id ? `<button type="button" class="secondary" style="margin-top:10px" onclick="window.deleteOwnAnnouncement('${esc(a.id)}')">🗑 Delete announcement</button>` : ''}<div class="message-reactions" style="margin-top:12px">${bar}</div></article>`;
     }).join('') || '<p class="muted">No announcements have been published yet.</p>';
   };
   list.onclick = async e => {
@@ -5249,6 +5453,15 @@ async function renderAnnouncements() {
   if (ceo && $('announcementForm')) $('announcementForm').onsubmit=async e=>{e.preventDefault();const {error}=await supabase.from('announcements').insert({author_id:user.id,title:$('announcementTitle').value.trim(),body:$('announcementBody').value.trim()});if(error)return toast(error.message);$('announcementForm').reset();toast('Announcement published.');draw();};
   draw();
 }
+
+window.deleteOwnAnnouncement = async announcementId => {
+  if (!isCeoAccount(user?.email, profile?.role)) return toast('CEO access is required.');
+  if (!confirm('Delete this announcement? This cannot be undone.')) return;
+  const { error } = await supabase.from('announcements').delete().eq('id', announcementId).eq('author_id', user.id);
+  if (error) return toast(`Could not delete announcement: ${error.message}`);
+  toast('Your announcement was deleted.');
+  renderAnnouncements();
+};
 
 window.toggleAnnouncementReaction = async (announcementId, emoji) => {
   if (!supabase || isDemoSession) return toast('Connect the app to Supabase to react to announcements.');

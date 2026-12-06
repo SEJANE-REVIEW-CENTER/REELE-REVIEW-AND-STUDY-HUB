@@ -1963,3 +1963,68 @@ html, body, #appView, #content { background-color: var(--bg-deep); }
 .call-video-stage{height:min(55vh,430px);min-height:230px;position:relative;display:grid;place-items:center;background:#020617;border-radius:15px;overflow:hidden}.call-video-stage video{width:100%;height:100%;object-fit:cover}.call-video-stage #callLocalVideo{position:absolute;right:12px;bottom:12px;width:clamp(105px,22%,180px);height:clamp(80px,22%,130px);border:2px solid rgba(255,255,255,.75);border-radius:12px;z-index:2;background:#111827}.call-video-stage #callAudioAvatar{font-size:68px;display:none;place-items:center}
 .call-controls{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:15px}.call-controls button{border:1px solid var(--border-hv);border-radius:999px;padding:11px 17px;background:#17243b;color:#fff;font-weight:800;cursor:pointer}.call-controls .call-end-btn{background:#dc2626;border-color:#ef4444}.incoming-call-card{text-align:center;width:min(390px,100%);padding:28px}.incoming-call-card h2{margin:8px 0}.incoming-call-card p{color:var(--text-muted)}
 @media(max-width:720px){.call-window{padding:11px}.call-video-stage{min-height:210px}.group-modal-actions{flex-direction:column}.group-modal-actions button{width:100%}}
+
+
+/* Live practice mistake review panel */
+.practice-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 310px);
+  gap: 16px;
+  align-items: start;
+}
+.practice-question-pane { min-width: 0; }
+.practice-mistakes-panel {
+  position: sticky;
+  top: 14px;
+  min-width: 0;
+  max-height: min(72vh, 680px);
+  overflow: auto;
+  border: 1px solid rgba(244, 63, 94, .35);
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(35, 14, 28, .88), rgba(8, 14, 28, .96));
+  padding: 12px;
+}
+.practice-mistakes-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(244, 63, 94, .2);
+}
+.practice-mistakes-heading strong { display:block; font-size:13px; color:#fecdd3; }
+.practice-mistakes-heading small { display:block; color:var(--text-muted); font-size:10px; margin-top:3px; }
+.practice-mistake-count {
+  display:grid; place-items:center; min-width:28px; height:28px; padding:0 7px;
+  border-radius:999px; background:rgba(244,63,94,.16); color:#fda4af; font-weight:900;
+}
+.practice-mistakes-list { display:grid; gap:7px; margin-top:10px; }
+.practice-mistake-item {
+  display:flex; align-items:flex-start; gap:8px; width:100%; text-align:left;
+  padding:9px; border-radius:10px; border:1px solid rgba(244,63,94,.22);
+  background:rgba(244,63,94,.07); color:var(--text-main); cursor:pointer;
+}
+.practice-mistake-item:hover,.practice-mistake-item.active {
+  border-color:#fb7185; background:rgba(244,63,94,.15);
+}
+.practice-mistake-number { flex:0 0 auto; color:#fda4af; font:800 10px 'JetBrains Mono',monospace; }
+.practice-mistake-copy { display:grid; gap:5px; min-width:0; }
+.practice-mistake-copy b { font-size:11px; line-height:1.4; font-weight:650; }
+.practice-mistake-copy small { color:#fda4af; font-size:10px; }
+.practice-mistake-arrow { margin-left:auto; color:#fda4af; }
+.practice-mistakes-hint,.practice-no-mistakes { color:var(--text-muted); font-size:11px; line-height:1.5; margin-top:10px; }
+.practice-no-mistakes { padding:16px 6px; text-align:center; color:#6ee7b7; }
+@media(max-width:900px) {
+  .practice-workspace { grid-template-columns:minmax(0,1fr); }
+  .practice-mistakes-panel { position:static; max-height:320px; }
+}
+
+/* WebRTC call audio element is intentionally invisible; it plays the remote mic track. */
+#callRemoteAudio { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+
+
+/* Red notification dots for menu sections */
+.nav-notification-dot, .menu-notification-dot { display:inline-block; width:9px; height:9px; min-width:9px; border-radius:50%; background:#ef4444; box-shadow:0 0 0 3px rgba(239,68,68,.16),0 0 10px rgba(239,68,68,.75); vertical-align:middle; }
+.nav-notification-dot.hidden { display:none !important; }
+.fb-menu-tile { position:relative; }
+.menu-notification-dot { position:absolute; top:10px; right:12px; }
