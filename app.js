@@ -180,6 +180,7 @@ let quizChecked = {};
 let isPracticing = false;
 let chatTimer = null;
 let unreadPollTimer = null;
+let membershipCheckTimer = null;
 let challengeTimer = null;
 let challengeBoardTimer = null;
 let challengeSession = null;
@@ -725,15 +726,10 @@ function activateDemoSession(customName = 'Jan Andrie Sejane (Preview)') {
   toast('Preview Study Mode energized. All features are interactive!');
 }
 
-$('demoPreviewBtn').onclick = () => {
-  const typedName = $('displayName').value.trim();
-  activateDemoSession(typedName || 'Jan Andrie Sejane (Preview)');
-};
-
 function showEmailConfirmationMessage(email, includeResend = true) {
   const message = $('authMessage');
   message.textContent =
-    'Please open your Gmail and confirm your sign-up process. Check your Inbox or Spam folder, click the confirmation link, then return here to sign in.';
+    'Please confirm your email using the link sent to your inbox. After confirmation, your account will remain pending until the CEO approves your membership request.';
   if (!includeResend) return;
 
   const resend = document.createElement('button');
@@ -780,7 +776,7 @@ $('authForm').addEventListener('submit', async e => {
       });
       if (error) throw error;
       if (data.session) {
-        $('authMessage').textContent = 'Account created and signed in.';
+        $('authMessage').textContent = 'Registration submitted. Your account will remain locked until the CEO approves your membership request.';
       } else {
         showEmailConfirmationMessage(email, true);
       }
@@ -807,6 +803,8 @@ $('logoutBtn').onclick = async () => {
   onlineUserIds = new Set();
   if (chatTimer) clearInterval(chatTimer);
   if (unreadPollTimer) clearInterval(unreadPollTimer);
+  if (membershipCheckTimer) clearInterval(membershipCheckTimer);
+  membershipCheckTimer = null;
   if (challengeTimer) clearInterval(challengeTimer);
   isDemoSession = false;
   user = null;
@@ -826,7 +824,47 @@ function showAuth() {
 }
 
 async function startApp(u) {
+  // Fail closed: the website UI is shown only after the database confirms approval.
+  if (!isDemoSession && supabase && u?.email?.toLowerCase() !== CEO_EMAIL.toLowerCase()) {
+    let membership;
+    try {
+      const { data, error } = await supabase.rpc('get_my_membership_status');
+      if (error) throw error;
+      membership = data;
+    } catch (err) {
+      await supabase.auth.signOut();
+      user = null; profile = null; showAuth();
+      $('authMessage').textContent = `Membership approval is not configured. Ask the CEO to run sejane_membership_approval.sql. Details: ${err.message}`;
+      return;
+    }
+    if (membership !== 'approved') {
+      await supabase.auth.signOut();
+      user = null; profile = null; showAuth();
+      $('authMessage').textContent = membership === 'rejected'
+        ? 'Your membership request was not approved. Please contact the CEO for assistance.'
+        : 'Your registration has been received. Your account is PENDING CEO APPROVAL. You can sign in after the CEO approves your request.';
+      return;
+    }
+  }
   user = u;
+  if (membershipCheckTimer) clearInterval(membershipCheckTimer);
+  membershipCheckTimer = null;
+  if (!isDemoSession && supabase && u?.email?.toLowerCase() !== CEO_EMAIL.toLowerCase()) {
+    membershipCheckTimer = setInterval(async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_my_membership_status');
+        if (error || data === 'approved') return;
+        clearInterval(membershipCheckTimer);
+        membershipCheckTimer = null;
+        await supabase.auth.signOut();
+        user = null; profile = null;
+        showAuth();
+        $('authMessage').textContent = data === 'rejected'
+          ? 'Your membership access has been revoked by the CEO.'
+          : 'Your membership is awaiting CEO approval. Please contact the CEO.';
+      } catch (_) {}
+    }, 30000);
+  }
   $('authView').classList.add('hidden');
   $('appView').classList.remove('hidden');
   $('nav').classList.remove('hidden');
@@ -4295,34 +4333,81 @@ async function renderCeoAdmin() {
     content.innerHTML = '<div class="card"><h2>Access restricted</h2><p class="muted">CEO access is required.</p></div>';
     return;
   }
-  content.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><h2>👑 CEO · Member Activity</h2><p class="muted">Registered accounts and recorded sign-in activity.</p></div><button type="button" class="primary" onclick="window.refreshCeoActivity()">↻ Refresh</button></div><div id="ceoActivitySummary" class="muted" style="margin:12px 0">Loading member activity…</div><div id="ceoActivityList"></div></div>`;
-  await window.refreshCeoActivity();
+  content.innerHTML = `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
+        <div><h2>👑 CEO · Membership Approval</h2><p class="muted">Review every new registration before allowing access to the study hub.</p></div>
+        <button type="button" class="primary" onclick="window.refreshMembershipRequests()">↻ Refresh requests</button>
+      </div>
+      <div id="membershipRequestSummary" class="muted" style="margin:12px 0">Loading membership requests…</div>
+      <div id="membershipRequestList"></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
+        <div><h2>👑 Member Activity</h2><p class="muted">Registered accounts and recorded sign-in activity.</p></div>
+        <button type="button" class="secondary" onclick="window.refreshCeoActivity()">↻ Refresh activity</button>
+      </div>
+      <div id="ceoActivitySummary" class="muted" style="margin:12px 0">Loading member activity…</div>
+      <div id="ceoActivityList"></div>
+    </div>`;
+  await Promise.all([window.refreshMembershipRequests(), window.refreshCeoActivity()]);
 }
-window.refreshCeoActivity = async () => {
+
+window.refreshMembershipRequests = async () => {
   if (!isCeoAccount(user?.email, profile?.role)) return;
-  const list = $('ceoActivityList');
-  if (!list) return;
+  const summary = $('membershipRequestSummary');
+  const list = $('membershipRequestList');
+  if (!summary || !list) return;
   if (isDemoSession || !supabase) {
-    $('ceoActivitySummary').textContent = 'Preview mode: live registration records require a connected Supabase account.';
-    list.innerHTML = '<p class="muted">No real member activity is available in Preview Mode.</p>';
+    summary.textContent = 'Live membership requests are available only in the connected Supabase website.';
+    list.innerHTML = '<p class="muted">Sign in using the CEO account in live mode to review applications.</p>';
     return;
   }
-  const { data, error } = await supabase.from('ceo_member_activity').select('id,user_id,email,event_type,created_at').order('created_at', { ascending: false }).limit(200);
+  const { data, error } = await supabase.from('membership_requests')
+    .select('user_id,email,display_name,status,created_at,reviewed_at')
+    .order('created_at', { ascending: false }).limit(300);
   if (error) {
-    $('ceoActivitySummary').textContent = 'Member activity table is not ready.';
-    list.innerHTML = `<p class="muted">${esc(error.message)}<br>Run supabase_ceo_member_directory_patch.sql in Supabase SQL Editor, then refresh.</p>`;
+    summary.textContent = 'Membership approval table is not ready.';
+    list.innerHTML = `<p class="muted">${esc(error.message)}<br>Run sejane_membership_approval.sql in Supabase SQL Editor, then refresh.</p>`;
     return;
   }
   const rows = data || [];
-  const signups = rows.filter(r => r.event_type === 'signup');
-  const uniqueMembers = new Set(rows.map(r => r.user_id)).size;
-  $('ceoActivitySummary').textContent = `${uniqueMembers} registered accounts recorded · ${signups.length} signup events in the latest 200 activity records`;
-  list.innerHTML = rows.length ? `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:10px">Reviewee / Email</th><th style="text-align:left;padding:10px">Activity</th><th style="text-align:left;padding:10px">Date & time</th></tr></thead><tbody>${rows.map(r => `<tr style="border-top:1px solid var(--border)"><td style="padding:10px">${esc(r.email || 'Email unavailable')}<small style="display:block;color:var(--muted)">${esc(r.user_id)}</small></td><td style="padding:10px"><b>${r.event_type === 'signup' ? 'New sign-up' : 'Logged in'}</b></td><td style="padding:10px">${new Date(r.created_at).toLocaleString()}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No sign-ups or logins have been recorded yet. New events will appear after the SQL trigger is installed.</p>';
+  const pending = rows.filter(r => r.status === 'pending');
+  summary.textContent = `${pending.length} pending request(s) · ${rows.filter(r => r.status === 'approved').length} approved · ${rows.filter(r => r.status === 'rejected').length} rejected`;
+  list.innerHTML = rows.length ? `<div style="display:grid;gap:10px">${rows.map(r => `
+    <article style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:13px;border:1px solid var(--border-hv);border-radius:12px;background:rgba(5,10,22,.45)">
+      <div style="min-width:220px;flex:1">
+        <b>${esc(r.display_name || 'New member')}</b>
+        <div class="muted" style="font-size:12px">${esc(r.email || 'Email unavailable')}</div>
+        <small class="muted">Requested: ${new Date(r.created_at).toLocaleString()}</small>
+        <div style="margin-top:5px;font-size:11px;font-weight:800;color:${r.status === 'approved' ? '#34d399' : r.status === 'rejected' ? '#fda4af' : '#fbbf24'}">${esc(r.status.toUpperCase())}</div>
+      </div>
+      ${r.status === 'pending' ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="primary" data-membership-approve="${esc(r.user_id)}">✓ Approve</button>
+        <button type="button" class="secondary" data-membership-reject="${esc(r.user_id)}">✕ Reject</button>
+      </div>` : ''}
+    </article>`).join('')}</div>` : '<p class="muted">No membership requests yet.</p>';
+
+  list.onclick = async e => {
+    const approve = e.target.closest('[data-membership-approve]');
+    const reject = e.target.closest('[data-membership-reject]');
+    if (!approve && !reject) return;
+    const targetId = (approve || reject).dataset.membershipApprove || (approve || reject).dataset.membershipReject;
+    const action = approve ? 'approve_membership_request' : 'reject_membership_request';
+    if (!confirm(`Are you sure you want to ${approve ? 'approve this member' : 'reject this request'}?`)) return;
+    const button = approve || reject;
+    button.disabled = true;
+    const { error: actionError } = await supabase.rpc(action, { target_user_id: targetId });
+    if (actionError) {
+      button.disabled = false;
+      toast(`Could not update request: ${actionError.message}`);
+      return;
+    }
+    toast(approve ? 'Member approved. They can now sign in.' : 'Membership request rejected.');
+    await window.refreshMembershipRequests();
+  };
 };
 
-/* ============================================================
-   FRIENDS
-   ============================================================ */
 function renderFriends() {
   content.innerHTML = `<div class="two-col-grid">
     <div class="card">
